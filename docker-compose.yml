@@ -58,8 +58,8 @@ services:
       <<: *app-env
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       EXTRACTION_MODEL: ${EXTRACTION_MODEL:-claude-haiku-5-5}
-      # Phase 2 only: how long the stub extractor takes. Goes away with the real LLM call.
-      STUB_DELAY_MS: ${STUB_DELAY_MS:-3000}
+      # Empty means the real Anthropic API. `pnpm scenarios` points it at a fake model.
+      EXTRACTION_BASE_URL: ${EXTRACTION_BASE_URL:-}
     depends_on:
       # api applies the migrations before it turns healthy
       api: { condition: service_healthy }

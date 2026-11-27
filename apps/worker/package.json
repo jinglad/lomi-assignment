@@ -8,6 +8,7 @@
     "lint": "eslint ."
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0",
     "@lomi/core": "workspace:*",
     "@lomi/db": "workspace:*",
     "@lomi/shared": "workspace:*",

@@ -1,4 +1,4 @@
-import { toValueRows } from '@lomi/core';
+import { buildExtractionRequest, parseExtractionReply, toValueRows } from '@lomi/core';
 import {
   claimVersion,
   commitExtraction,
@@ -8,58 +8,61 @@ import {
   type PrismaClient,
 } from '@lomi/db';
 import type { ExpectedFields } from '@lomi/shared';
+import type { Llm } from './llm.js';
 import { parsePdf } from './parse.js';
-import type { Extractor } from './stub-extractor.js';
 
-// Below the 2-minute stale threshold, so a live job is never mistaken for a dead one.
+// Below the default stale window, so a live job is not mistaken for a dead one.
 const DEADLINE_MS = 90_000;
 const DISCARDED = 'discarded: superseded or taken over by a newer claim';
 
-async function withDeadline<T>(work: Promise<T>): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('extraction timed out after 90s')), DEADLINE_MS);
-  });
+/** The document's or the model's fault. Only this makes a version `failed`. */
+class ExtractionError extends Error {}
+
+async function step<T>(work: () => T | Promise<T>): Promise<T> {
   try {
-    return await Promise.race([work, deadline]);
-  } finally {
-    clearTimeout(timer);
+    return await work();
+  } catch (cause) {
+    throw new ExtractionError((cause as Error).message);
   }
 }
 
-/** claim -> parse -> extract -> commit. An extraction error becomes the `failed` status, never a throw. */
+/**
+ * claim -> parse -> call the model -> check evidence -> commit.
+ * A parse or model error becomes the `failed` status. Anything else (our database going away during a
+ * restart, say) is thrown, leaving the claim to go stale so the reconciler retries it.
+ */
 export async function processVersion(
   db: PrismaClient,
   expected: ExpectedFields,
-  extractor: Extractor,
+  llm: Llm,
   versionId: string,
   parse = parsePdf,
 ) {
   const claim = await claimVersion(db, versionId);
   if (!claim) return 'skipped' as const;
 
-  let outcome: 'extracted' | 'failed' | 'discarded';
+  let outcome: 'extracted' | 'failed' | 'discarded' = 'discarded';
   let error: string | null = null;
+  const deadline = AbortSignal.timeout(DEADLINE_MS);
   try {
-    const result = await withDeadline(
-      (async () => {
-        const fields = expected[claim.type];
-        const parsedText = await parse(claim.pdf);
-        const request = extractor(fields, parsedText);
-        // Stored before the call, so a crash still leaves what was asked.
-        await recordAttempt(db, claim, { prompt: request.prompt });
-        // Last look before the paid call: a newer version may have arrived while we were parsing.
-        if (!(await saveParsedText(db, claim, parsedText))) return null;
-        const { rawResponse, found } = await request.run();
-        await recordAttempt(db, claim, { rawResponse });
-        return { parsedText, rows: toValueRows(fields, found) };
-      })(),
-    );
-    const committed = result && (await commitExtraction(db, claim, result.parsedText, result.rows));
-    outcome = committed ? 'extracted' : 'discarded';
+    const fields = expected[claim.type];
+    const parsedText = await step(() => parse(claim.pdf));
+    const request = buildExtractionRequest(llm.model, fields, parsedText);
+    // Stored before the call, so a crash still leaves what was asked.
+    await recordAttempt(db, claim, { prompt: JSON.stringify(request) });
+
+    // Last look before the paid call: a newer version may have arrived while we were parsing.
+    if (await saveParsedText(db, claim, parsedText)) {
+      const reply = await step(() => llm.call(request, deadline));
+      // Stored before it is judged, so a refusal or a bad reply can be read afterwards.
+      await recordAttempt(db, claim, { rawResponse: JSON.stringify(reply) });
+      const rows = await step(() => toValueRows(fields, parseExtractionReply(reply, fields), parsedText));
+      if (await commitExtraction(db, claim, { parsedText, fields, rows })) outcome = 'extracted';
+    }
     if (outcome === 'discarded') error = DISCARDED;
   } catch (cause) {
-    error = cause instanceof Error ? cause.message : String(cause);
+    if (!(cause instanceof ExtractionError)) throw cause;
+    error = deadline.aborted ? 'the model call timed out after 90s' : cause.message;
     outcome = (await failExtraction(db, claim, error)) ? 'failed' : 'discarded';
   }
   await recordAttempt(db, claim, { error, finishedAt: new Date() });

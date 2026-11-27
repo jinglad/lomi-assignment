@@ -1,3 +1,5 @@
+import { quoteAppears } from './evidence.js';
+
 export type FoundValue = { value: string | null; evidence: string | null; reason?: string };
 
 export type ValueRow = {
@@ -8,19 +10,24 @@ export type ValueRow = {
 };
 
 /**
- * One row per *expected* field, whatever the extractor returned: no duplicates, no silent omissions.
- * Phase 3 adds the check that the quote appears in the parsed text.
+ * One row per *expected* field, whatever the model returned: no duplicates, no silent omissions.
+ * A value survives only with a quote that is really in this version's text; otherwise it is a gap,
+ * and neither the value nor the quote is kept (the raw reply still has them for debugging).
  */
 export function toValueRows(
   expected: readonly { field: string }[],
   found: Partial<Record<string, FoundValue>>,
+  parsedText: string,
 ): ValueRow[] {
   return expected.map(({ field }) => {
-    const item = found[field];
-    if (item?.value?.trim() && item.evidence?.trim()) {
-      return { field, value: item.value, evidence: item.evidence, gapReason: null };
+    const { value, evidence, reason } = found[field] ?? { value: null, evidence: null, reason: undefined };
+    const gap = (gapReason: string) => ({ field, value: null, evidence: null, gapReason });
+
+    if (!value?.trim()) return gap(reason?.trim() || 'not found in the document');
+    if (!evidence?.trim()) return gap('no evidence quoted');
+    if (!quoteAppears(parsedText, evidence)) {
+      return gap('the quoted evidence does not appear in this version of the document');
     }
-    const reason = item?.reason?.trim() || (item?.value ? 'no evidence quoted' : 'not found in the document');
-    return { field, value: null, evidence: null, gapReason: reason };
+    return { field, value, evidence, gapReason: null };
   });
 }

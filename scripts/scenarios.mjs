@@ -1,12 +1,20 @@
 // The brief's failure scenarios against the real compose stack: restarts, kills and FLUSHALL included.
-// Needs `docker compose up` and Node 24. Takes about 8 minutes, mostly waiting out the 2-minute
-// stale threshold. It leaves its documents behind; `docker compose down -v` resets the data.
+// The model is faked (scripts/fake-anthropic.mjs), so it costs nothing and your API key is not used.
+// Needs `docker compose up` and Node 24; about 3 minutes. For a development database only: it leaves
+// documents with fake values behind, and `docker compose down -v` resets them.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const API = 'http://127.0.0.1:3000';
-const SLOW = '20000'; // stub extraction time, long enough to interrupt
+// Slow enough to interrupt; a stale window above that, so only dead runs are recovered.
+const REPLY_MS = '10000';
+const FAKE_ENV = {
+  EXTRACTION_BASE_URL: 'http://lomi-fake-llm:4000',
+  ANTHROPIC_API_KEY: 'fake', // takes precedence over .env, so the real key never reaches the fake
+  STALE_AFTER_MS: '20000',
+};
+const FAKE = 'lomi-fake-llm';
 const fixture = (name) => readFileSync(new URL(`../fixtures/documents/${name}`, import.meta.url));
 let failures = 0;
 
@@ -59,6 +67,23 @@ const statusIs = (id, status, seconds = 60) =>
     return body.version?.status === status && body;
   }, seconds);
 const healthy = () => until(async () => (await call('/health')).status === 200, 90);
+const removeFake = () => {
+  try {
+    execFileSync('docker', ['rm', '-f', FAKE], { stdio: 'ignore' });
+  } catch {
+    // was not running
+  }
+};
+// Whatever happens, point the worker back at the real API when we leave.
+const restore = () => {
+  compose(['up', '-d']);
+  removeFake();
+};
+process.on('uncaughtException', (error) => {
+  console.error(error.message);
+  restore();
+  process.exit(1);
+});
 const attemptsOf = (id) =>
   sql(`SELECT string_agg(coalesce(a.error, 'ok'), ' | ' ORDER BY a.attempt)
        FROM "ExtractionAttempt" a JOIN "DocumentVersion" v ON v.id = a."versionId" WHERE v."documentId" = '${id}'`);
@@ -77,15 +102,18 @@ async function recovers(id, label) {
   console.log(`        attempts: ${attemptsOf(id)}`);
 }
 
-console.log(`\nSetup: worker with a ${SLOW}ms stub extraction`);
-compose(['up', '-d'], { STUB_DELAY_MS: SLOW });
+console.log(`\nSetup: fake model replying after ${REPLY_MS}ms, stale window ${FAKE_ENV.STALE_AFTER_MS}ms`);
+removeFake();
+compose(['run', '-d', '--no-deps', '--name', FAKE, '-e', `FAKE_DELAY_MS=${REPLY_MS}`, 'api',
+  'node', '/app/scripts/fake-anthropic.mjs']);
+compose(['up', '-d'], FAKE_ENV);
 if (!(await healthy())) throw new Error('stack did not become healthy');
 
 console.log('\n1. Upload returns immediately');
 let started = performance.now();
 const first = await upload('/documents', fixture('invoice-001.pdf'));
 const ms = Math.round(performance.now() - started);
-check('201 well before the 20s extraction ends', first.status === 201 && ms < 1000, `${ms}ms`);
+check('201 well before the 10s extraction ends', first.status === 201 && ms < 1000, `${ms}ms`);
 const reviewed = first.body.id;
 const extracted = await statusIs(reviewed, 'extracted');
 check('then extracted: 5 rows, the unfound field is a gap with a reason',
@@ -141,7 +169,7 @@ console.log('\n7. Worker container killed, mid-extraction');
 const killed = await newDocument();
 check('is extracting', Boolean(await statusIs(killed, 'extracting', 30)));
 compose(['kill', 'worker']);
-compose(['up', '-d', 'worker'], { STUB_DELAY_MS: SLOW });
+compose(['up', '-d', 'worker'], FAKE_ENV);
 await recovers(killed, 'kill');
 
 console.log('\n8. FLUSHALL, then restart, with work running and waiting');
@@ -163,7 +191,16 @@ check('values, reviews and failures survive', durable() === before, before);
 for (const [index, id] of inFlight.entries()) await recovers(id, `document ${index + 1}`);
 check('reviews still attached', (await call(`/documents/${reviewed}/progress`)).body.corrected === 1);
 
-console.log('\nRestoring the default stub delay');
-compose(['up', '-d']);
+console.log('\n9. Postgres goes away while an extraction is finishing');
+const orphaned = await newDocument();
+check('is extracting', Boolean(await statusIs(orphaned, 'extracting', 30)));
+compose(['stop', 'postgres']);
+await sleep(Number(REPLY_MS) + 3000); // the reply arrives while there is nowhere to write it
+compose(['start', 'postgres']);
+await healthy();
+await recovers(orphaned, 'postgres outage');
+
+console.log('\nPointing the worker back at the real API');
+restore();
 console.log(failures ? `\n${failures} CHECK(S) FAILED` : '\nAll scenario checks passed');
 process.exit(failures ? 1 : 0);

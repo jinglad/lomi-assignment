@@ -1,4 +1,6 @@
 // Every status change of a document version happens in this file, and each one is guarded.
+import { planCarryOver, type ValueRow } from '@lomi/core';
+import type { ExpectedField } from '@lomi/shared';
 import type { DocumentType, Prisma, PrismaClient, ReviewAction } from '@prisma/client';
 
 export const DEFAULT_STALE_AFTER_MS = 2 * 60_000;
@@ -10,15 +12,11 @@ export class ConflictError extends Error {}
 export type Claim = {
   versionId: string;
   documentId: string;
+  versionNumber: number;
   attempt: number;
   type: DocumentType;
   pdf: Uint8Array;
 };
-
-type NewValue = Pick<
-  Prisma.ExtractedValueCreateManyInput,
-  'field' | 'value' | 'evidence' | 'gapReason'
->;
 
 const versionSummary = { id: true, versionNumber: true, status: true } as const;
 
@@ -88,12 +86,19 @@ export function claimVersion(db: PrismaClient, versionId: string): Promise<Claim
     if (count === 0) return null;
     const version = await tx.documentVersion.findUniqueOrThrow({
       where: { id: versionId },
-      select: { documentId: true, attempts: true, pdf: true, document: { select: { type: true } } },
+      select: {
+        documentId: true,
+        versionNumber: true,
+        attempts: true,
+        pdf: true,
+        document: { select: { type: true } },
+      },
     });
     await tx.extractionAttempt.create({ data: { versionId, attempt: version.attempts } });
     return {
       versionId,
       documentId: version.documentId,
+      versionNumber: version.versionNumber,
       attempt: version.attempts,
       type: version.document.type,
       pdf: version.pdf,
@@ -123,8 +128,26 @@ export async function saveParsedText(db: PrismaClient, claim: Claim, parsedText:
   return count === 1;
 }
 
-/** extracting -> extracted, values and status together. False if the claim was superseded or taken over. */
-export function commitExtraction(db: PrismaClient, claim: Claim, parsedText: string, values: NewValue[]) {
+/** The fields of the latest *extracted* version before this one, which need not be N-1. */
+async function previousValues(tx: Prisma.TransactionClient, { documentId, versionNumber }: Claim) {
+  const previous = await tx.documentVersion.findFirst({
+    where: { documentId, status: 'extracted', versionNumber: { lt: versionNumber } },
+    orderBy: { versionNumber: 'desc' },
+    select: { values: { include: { reviews: { orderBy: { id: 'desc' }, take: 1 } } } },
+  });
+  return (previous?.values ?? []).map(({ reviews, ...value }) => ({ ...value, review: reviews[0] }));
+}
+
+/**
+ * extracting -> extracted: values, carried reviews and status in one transaction. The document lock
+ * means a review saved on the previous version is either seen here or refused afterwards.
+ * False if the claim was superseded or taken over.
+ */
+export function commitExtraction(
+  db: PrismaClient,
+  claim: Claim,
+  { parsedText, fields, rows }: { parsedText: string; fields: readonly ExpectedField[]; rows: ValueRow[] },
+) {
   return db.$transaction(async (tx) => {
     await lockDocument(tx, claim.documentId);
     const { count } = await tx.documentVersion.updateMany({
@@ -132,9 +155,12 @@ export function commitExtraction(db: PrismaClient, claim: Claim, parsedText: str
       data: { status: 'extracted', parsedText, error: null },
     });
     if (count === 0) return false;
-    await tx.extractedValue.createMany({
-      data: values.map((value) => ({ ...value, versionId: claim.versionId })),
-    });
+    const planned = planCarryOver(fields, rows, await previousValues(tx, claim), parsedText);
+    for (const { carried, ...value } of planned) {
+      await tx.extractedValue.create({
+        data: { ...value, versionId: claim.versionId, reviews: carried ? { create: carried } : undefined },
+      });
+    }
     return true;
   });
 }

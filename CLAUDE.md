@@ -18,7 +18,7 @@
 - `packages/shared`: zod schemas, DTOs
 - BullMQ 5 + Redis (BullMQ 6 needs a separately installed Redis client)
 - `unpdf` 2.2.3 for PDF text. Needs Node 22+ (it crashes on Node 20).
-- Anthropic SDK with structured output. Model from `EXTRACTION_MODEL` (not `ANTHROPIC_MODEL`, which Claude Code uses), default `claude-haiku-5-5` (one-page docs with 5-6 fields don't need a big model).
+- `@anthropic-ai/sdk` with structured output. `EXTRACTION_BASE_URL` points it elsewhere (the scenarios use a fake model). Model from `EXTRACTION_MODEL` (not `ANTHROPIC_MODEL`, which Claude Code uses), default `claude-haiku-5-5` (one-page docs with 5-6 fields don't need a big model).
 - Vitest
 - Images stay multi-arch: no `platform:` pins; reviewers will likely run x86.
 
@@ -53,7 +53,9 @@ Deployment, auth, highlighting the quote inside the full document, S3-style stor
 ### Extraction and evidence
 
 - Parse in the worker, never during upload. Send the model exactly the stored parsed text, not the PDF.
-- Parse error, empty text, refusal, truncated or malformed reply -> `failed` with `error`, never gaps.
+- Parse error, empty text, refusal, truncated or malformed reply -> `failed` with `error`, never gaps. These are terminal.
+- Our own infrastructure errors (database gone mid-write) are transient: they propagate, the claim goes stale and the reconciler retries it. Never mark a version `failed` for them. (A persistent DB error can cost up to `maxAttempts` paid calls; accepted.)
+- Keep quotes long (the whole line or sentence). Deliberate: too strict means an extra review, too loose lets a changed value pass as approved.
 - One row per expected field (from `fixtures/expected-fields.json`), not per item the model returns.
 - Evidence must be non-empty and appear verbatim in that version's parsed text (whitespace-normalized), otherwise it's a gap with `value: null` + a reason. Never guess.
 - Every claim creates an `ExtractionAttempt` row (`versionId`, `attempt`, `prompt`, `rawResponse`, `error`, `startedAt`, `finishedAt`). The worker fills it in even when its result is discarded. `DocumentVersion` holds no prompt or raw response.
@@ -77,8 +79,9 @@ Deployment, auth, highlighting the quote inside the full document, S3-style stor
 ## Where things are
 
 - All version status changes and reviews: `packages/db/src/lifecycle.ts`. Add new transitions there, guarded.
-- `pnpm test` (unit), `pnpm test:integration` (needs the stack), `pnpm scenarios` (restart, kill and `FLUSHALL` against the live stack, about 8 minutes).
-- Until phase 3: `apps/worker/src/stub-extractor.ts` and `STUB_DELAY_MS` stand in for the LLM. Evidence-in-text validation and carry-over are not built yet.
+- Pure extraction rules (prompt, reply validation, evidence check, carry-over): `packages/core`. The model call: `apps/worker/src/llm.ts`.
+- `pnpm test` (unit, mocked model), `pnpm test:integration` (needs the stack), `pnpm scenarios` (restart, kill and `FLUSHALL` with a fake model, about 3 minutes).
+- Never run tests or scenarios against the real API; real calls are deliberate and few.
 
 ## Working agreement
 

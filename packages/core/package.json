@@ -14,6 +14,7 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@lomi/shared": "workspace:*"
+    "@lomi/shared": "workspace:*",
+    "zod": "4.6.7"
   }
 }

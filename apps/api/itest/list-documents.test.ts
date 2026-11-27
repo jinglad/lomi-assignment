@@ -10,10 +10,14 @@ const pdf = new Uint8Array([1]);
 it('lists each document with its current version and that version review progress', async () => {
   await db.$executeRaw`TRUNCATE "Document", "DocumentVersion", "ExtractionAttempt", "ExtractedValue", "Review" CASCADE`;
   const { documentId, version } = await createDocument(db, { type: 'invoice', title: 'listed', pdf });
-  await commitExtraction(db, (await claimVersion(db, version.id))!, 'text', [
-    { field: 'a', value: '1', evidence: 'line', gapReason: null },
-    { field: 'b', value: null, evidence: null, gapReason: 'not found' },
-  ]);
+  await commitExtraction(db, (await claimVersion(db, version.id))!, {
+    parsedText: 'line',
+    fields: [],
+    rows: [
+      { field: 'a', value: '1', evidence: 'line', gapReason: null },
+      { field: 'b', value: null, evidence: null, gapReason: 'not found' },
+    ],
+  });
   const value = await db.extractedValue.findFirstOrThrow({ where: { field: 'a' } });
   await reviewValue(db, value.id, { action: 'approved' });
 

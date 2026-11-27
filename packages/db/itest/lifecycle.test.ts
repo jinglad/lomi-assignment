@@ -17,6 +17,11 @@ import {
 
 const db = new PrismaClient();
 const pdf = new Uint8Array([1]);
+const fields = [
+  { field: 'invoice_number', type: 'string' },
+  { field: 'due_date', type: 'date' },
+] as const;
+const extraction = (values = rows, parsedText = 'Invoice Number: INV-1') => ({ parsedText, fields, rows: values });
 const rows = [
   { field: 'invoice_number', value: 'INV-1', evidence: 'Invoice Number: INV-1', gapReason: null },
   { field: 'due_date', value: null, evidence: null, gapReason: 'not found in the document' },
@@ -48,8 +53,8 @@ describe('claim and commit', () => {
     const { version } = await newDocument();
     const claim = (await claimVersion(db, version.id))!;
 
-    expect(await commitExtraction(db, claim, 'text', rows)).toBe(true);
-    expect(await commitExtraction(db, claim, 'text', rows)).toBe(false);
+    expect(await commitExtraction(db, claim, extraction())).toBe(true);
+    expect(await commitExtraction(db, claim, extraction())).toBe(false);
     expect(await claimVersion(db, version.id)).toBeNull();
     expect(await valuesOf(version.id)).toHaveLength(2);
   });
@@ -62,11 +67,11 @@ describe('claim and commit', () => {
     const current = (await claimVersion(db, version.id))!;
 
     expect(current.attempt).toBe(2);
-    expect(await commitExtraction(db, slow, 'text', rows)).toBe(false);
+    expect(await commitExtraction(db, slow, extraction())).toBe(false);
     expect(await failExtraction(db, slow, 'late failure')).toBe(false);
     expect(await valuesOf(version.id)).toHaveLength(0);
     expect(await versionOf(version.id)).toMatchObject({ status: 'extracting', error: null });
-    expect(await commitExtraction(db, current, 'text', rows)).toBe(true);
+    expect(await commitExtraction(db, current, extraction())).toBe(true);
   });
 });
 
@@ -119,7 +124,7 @@ describe('a new version', () => {
 
     expect(next).toMatchObject({ versionNumber: 2, status: 'queued' });
     expect(await saveParsedText(db, claim, 'text')).toBe(false);
-    expect(await commitExtraction(db, claim, 'text', rows)).toBe(false);
+    expect(await commitExtraction(db, claim, extraction())).toBe(false);
     expect(await failExtraction(db, claim, 'late failure')).toBe(false);
     expect((await versionOf(version.id)).status).toBe('superseded');
     expect(await valuesOf(version.id)).toHaveLength(0);
@@ -141,15 +146,42 @@ describe('a new version', () => {
 describe('review', () => {
   it('is allowed only on the latest extracted version', async () => {
     const { documentId, version } = await newDocument();
-    await commitExtraction(db, (await claimVersion(db, version.id))!, 'text', rows);
+    await commitExtraction(db, (await claimVersion(db, version.id))!, extraction());
     const [value] = await valuesOf(version.id);
     const next = await addVersion(db, documentId, pdf);
 
     // v2 is still queued, so v1 remains the one to review.
     await reviewValue(db, value.id, { action: 'approved' });
-    await commitExtraction(db, (await claimVersion(db, next.id))!, 'text', rows);
+    await commitExtraction(db, (await claimVersion(db, next.id))!, extraction());
 
     await expect(reviewValue(db, value.id, { action: 'approved' })).rejects.toThrow(ConflictError);
-    expect(await db.review.count()).toBe(1);
+    // The refused review was not added to v1. (v2 holds its own carried copy.)
+    expect(await db.review.count({ where: { valueId: value.id } })).toBe(1);
   });
 });
+
+describe('carry-over at commit', () => {
+  it('compares with the latest extracted version, skipping a superseded one', async () => {
+    const { documentId, version } = await newDocument();
+    await commitExtraction(db, (await claimVersion(db, version.id))!, extraction());
+    const reviewed = await db.extractedValue.findFirstOrThrow({ where: { field: 'invoice_number' } });
+    const review = await reviewValue(db, reviewed.id, { action: 'corrected', correctedValue: 'INV-001' });
+
+    const abandoned = await addVersion(db, documentId, pdf);
+    const latest = await addVersion(db, documentId, pdf);
+    expect(await claimVersion(db, abandoned.id)).toBeNull();
+    await commitExtraction(db, (await claimVersion(db, latest.id))!, extraction());
+
+    const carried = await db.extractedValue.findFirstOrThrow({
+      where: { versionId: latest.id, field: 'invoice_number' },
+      include: { reviews: true },
+    });
+    expect(carried.previousValueId).toBe(reviewed.id);
+    expect(carried.reviews).toMatchObject([
+      { action: 'corrected', correctedValue: 'INV-001', carriedFromReviewId: review.id },
+    ]);
+    // The old version and its review are untouched.
+    expect(await db.review.count({ where: { valueId: reviewed.id } })).toBe(1);
+  });
+});
+
