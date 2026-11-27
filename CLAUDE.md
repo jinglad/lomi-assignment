@@ -18,7 +18,7 @@
 - `packages/shared`: zod schemas, DTOs
 - BullMQ 5 + Redis (BullMQ 6 needs a separately installed Redis client)
 - `unpdf` 2.2.3 for PDF text. Needs Node 22+ (it crashes on Node 20).
-- Anthropic SDK with structured output. Model from `ANTHROPIC_MODEL`, default `claude-haiku-5-5` (one-page docs with 5-6 fields don't need a big model).
+- Anthropic SDK with structured output. Model from `EXTRACTION_MODEL` (not `ANTHROPIC_MODEL`, which Claude Code uses), default `claude-haiku-5-5` (one-page docs with 5-6 fields don't need a big model).
 - Vitest
 - Images stay multi-arch: no `platform:` pins; reviewers will likely run x86.
 
@@ -41,11 +41,13 @@ Deployment, auth, highlighting the quote inside the full document, S3-style stor
 - Statuses: `queued`, `extracting`, `extracted`, `failed`, `superseded` (never on a current version).
 - The worker claims with a conditional `UPDATE` from `queued` only: sets `claimedAt`, increments `attempts`.
 - `attempts` is never reset. Success and failure writes require `status = extracting` and the same `attempts`.
-- The whole LLM call is capped at 90s. Stale = `extracting` with `claimedAt` older than 2 minutes. No heartbeat.
+- The whole LLM call is capped at 90s. Stale = `extracting` with `claimedAt` older than `STALE_AFTER_MS` (default 2 minutes). No heartbeat.
+- Right before the LLM call the worker re-checks its claim (`saveParsedText`) and bails if superseded or taken over.
 - Reconciler (on boot and every 30s): stale -> `queued`, or `failed` if `attempts >= maxAttempts`; then re-enqueue every `queued` version.
 - `maxAttempts` (default 3) only bounds recovery of stale (crashed) runs.
 - No auto-retry for errors: crash -> reconciler; transient API errors -> SDK retries; everything else (broken PDF, refusal, bad reply) -> `failed` + manual retry. It would fail the same way again and cost money.
 - Values + status are written in one transaction; `unique(versionId, field)` prevents duplicates.
+- `GET /documents` lists every document with its current version, status and review progress.
 - Retry: `POST /documents/:id/retry`, `failed` -> `queued`, latest version only; sets `maxAttempts = attempts + 3`.
 
 ### Extraction and evidence
@@ -71,6 +73,12 @@ Deployment, auth, highlighting the quote inside the full document, S3-style stor
 - Each value links to the previous one with `previousValueId`.
 - Unreviewed values stay pending; gaps never carry over.
 - With v1 fully reviewed, invoice v2 must leave exactly `due_date` and `total_amount` pending.
+
+## Where things are
+
+- All version status changes and reviews: `packages/db/src/lifecycle.ts`. Add new transitions there, guarded.
+- `pnpm test` (unit), `pnpm test:integration` (needs the stack), `pnpm scenarios` (restart, kill and `FLUSHALL` against the live stack, about 8 minutes).
+- Until phase 3: `apps/worker/src/stub-extractor.ts` and `STUB_DELAY_MS` stand in for the LLM. Evidence-in-text validation and carry-over are not built yet.
 
 ## Working agreement
 

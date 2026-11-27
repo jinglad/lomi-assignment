@@ -1,19 +1,28 @@
+import { readFile } from 'node:fs/promises';
 import { PrismaClient } from '@lomi/db';
-import { EXTRACTION_QUEUE } from '@lomi/shared';
+import { EXTRACTION_QUEUE, expectedFieldsSchema } from '@lomi/shared';
 import { Worker } from 'bullmq';
+import { processVersion } from './process.js';
+import { stubExtractor } from './stub-extractor.js';
 
+const expected = expectedFieldsSchema.parse(
+  JSON.parse(await readFile(new URL('../../../fixtures/expected-fields.json', import.meta.url), 'utf8')),
+);
 const prisma = new PrismaClient();
 await prisma.$connect();
 
-// Placeholder: nothing enqueues yet. Phase 2 replaces it with claim -> parse -> extract -> commit.
 const worker = new Worker(
   EXTRACTION_QUEUE,
   async (job) => {
-    throw new Error(`extraction is not implemented yet (job ${job.id})`);
+    // The job id is the version id; Postgres holds everything else.
+    const outcome = await processVersion(prisma, expected, stubExtractor, job.id!);
+    console.log(`version ${job.id}: ${outcome}`);
   },
-  { connection: { url: process.env.REDIS_URL } },
+  // Extraction is I/O bound, and a superseded run should not hold up its replacement.
+  { connection: { url: process.env.REDIS_URL }, concurrency: 3 },
 );
 worker.on('ready', () => console.log('worker ready: connected to Postgres and Redis'));
+worker.on('failed', (job, error) => console.error(`job ${job?.id} crashed:`, error.message));
 worker.on('error', (error) => console.error('worker:', error.message));
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

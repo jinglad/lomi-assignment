@@ -1,3 +1,7 @@
+x-app-env: &app-env
+  DATABASE_URL: postgresql://postgres:postgres@postgres:5432/lomi
+  REDIS_URL: redis://redis:6379
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -27,9 +31,10 @@ services:
     command: >
       sh -c "cd packages/db && node_modules/.bin/prisma migrate deploy && node dist/seed.js
       && cd ../../apps/api && exec node dist/main.js"
-    environment: &app-env
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/lomi
-      REDIS_URL: redis://redis:6379
+    environment:
+      <<: *app-env
+      # How old a claim must be before it counts as dead (see README).
+      STALE_AFTER_MS: ${STALE_AFTER_MS:-120000}
     ports: ['127.0.0.1:3000:3000']
     depends_on:
       postgres: { condition: service_healthy }
@@ -52,7 +57,9 @@ services:
     environment:
       <<: *app-env
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+      EXTRACTION_MODEL: ${EXTRACTION_MODEL:-claude-haiku-5-5}
+      # Phase 2 only: how long the stub extractor takes. Goes away with the real LLM call.
+      STUB_DELAY_MS: ${STUB_DELAY_MS:-3000}
     depends_on:
       # api applies the migrations before it turns healthy
       api: { condition: service_healthy }

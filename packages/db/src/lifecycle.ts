@@ -1,0 +1,212 @@
+// Every status change of a document version happens in this file, and each one is guarded.
+import type { DocumentType, Prisma, PrismaClient, ReviewAction } from '@prisma/client';
+
+export const DEFAULT_STALE_AFTER_MS = 2 * 60_000;
+const ATTEMPTS_PER_RETRY = 3;
+
+export class NotFoundError extends Error {}
+export class ConflictError extends Error {}
+
+export type Claim = {
+  versionId: string;
+  documentId: string;
+  attempt: number;
+  type: DocumentType;
+  pdf: Uint8Array;
+};
+
+type NewValue = Pick<
+  Prisma.ExtractedValueCreateManyInput,
+  'field' | 'value' | 'evidence' | 'gapReason'
+>;
+
+const versionSummary = { id: true, versionNumber: true, status: true } as const;
+
+/** Serialises everything that changes a document's versions or reviews. */
+async function lockDocument(tx: Prisma.TransactionClient, documentId: string) {
+  const rows = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "Document" WHERE id = ${documentId} FOR UPDATE`;
+  if (rows.length === 0) throw new NotFoundError(`document ${documentId} not found`);
+}
+
+const latestVersion = (tx: Prisma.TransactionClient, documentId: string) =>
+  tx.documentVersion.findFirstOrThrow({
+    where: { documentId },
+    orderBy: { versionNumber: 'desc' },
+    select: { ...versionSummary, attempts: true },
+  });
+
+export async function createDocument(
+  db: PrismaClient,
+  input: { type: DocumentType; title: string; pdf: Uint8Array<ArrayBuffer> },
+) {
+  const { type, title, pdf } = input;
+  const document = await db.document.create({
+    data: { type, title, versions: { create: { versionNumber: 1, pdf } } },
+    select: { id: true, versions: { select: versionSummary } },
+  });
+  return { documentId: document.id, version: document.versions[0] };
+}
+
+/** A new version supersedes whatever was still waiting or running. Nothing is deleted. */
+export function addVersion(db: PrismaClient, documentId: string, pdf: Uint8Array<ArrayBuffer>) {
+  return db.$transaction(async (tx) => {
+    await lockDocument(tx, documentId);
+    const latest = await latestVersion(tx, documentId);
+    await tx.documentVersion.updateMany({
+      where: { documentId, status: { in: ['queued', 'extracting'] } },
+      data: { status: 'superseded' },
+    });
+    return tx.documentVersion.create({
+      data: { documentId, versionNumber: latest.versionNumber + 1, pdf },
+      select: versionSummary,
+    });
+  });
+}
+
+export function retryDocument(db: PrismaClient, documentId: string) {
+  return db.$transaction(async (tx) => {
+    await lockDocument(tx, documentId);
+    const latest = await latestVersion(tx, documentId);
+    if (latest.status !== 'failed') {
+      throw new ConflictError(`version ${latest.versionNumber} is ${latest.status}; only a failed one can be retried`);
+    }
+    return tx.documentVersion.update({
+      where: { id: latest.id },
+      data: { status: 'queued', error: null, maxAttempts: latest.attempts + ATTEMPTS_PER_RETRY },
+      select: versionSummary,
+    });
+  });
+}
+
+/** queued -> extracting. Returns null if there is nothing to do (done, superseded, or someone else has it). */
+export function claimVersion(db: PrismaClient, versionId: string): Promise<Claim | null> {
+  return db.$transaction(async (tx) => {
+    const { count } = await tx.documentVersion.updateMany({
+      where: { id: versionId, status: 'queued' },
+      data: { status: 'extracting', claimedAt: new Date(), attempts: { increment: 1 } },
+    });
+    if (count === 0) return null;
+    const version = await tx.documentVersion.findUniqueOrThrow({
+      where: { id: versionId },
+      select: { documentId: true, attempts: true, pdf: true, document: { select: { type: true } } },
+    });
+    await tx.extractionAttempt.create({ data: { versionId, attempt: version.attempts } });
+    return {
+      versionId,
+      documentId: version.documentId,
+      attempt: version.attempts,
+      type: version.document.type,
+      pdf: version.pdf,
+    };
+  });
+}
+
+/** The debugging record of one claim. Not fenced: it is kept even when the result is thrown away. */
+export function recordAttempt(
+  db: PrismaClient,
+  { versionId, attempt }: Claim,
+  data: Pick<Prisma.ExtractionAttemptUpdateInput, 'prompt' | 'rawResponse' | 'error' | 'finishedAt'>,
+) {
+  return db.extractionAttempt.update({ where: { versionId_attempt: { versionId, attempt } }, data });
+}
+
+/** The fence: only the claim that is still current may finish a version. */
+const stillOurs = ({ versionId, attempt }: Claim) =>
+  ({ id: versionId, status: 'extracting', attempts: attempt }) as const;
+
+/**
+ * Stores this version's text while the claim is still current. False means superseded or taken over:
+ * the worker calls this last thing before the LLM, so it never pays for a result it would discard.
+ */
+export async function saveParsedText(db: PrismaClient, claim: Claim, parsedText: string) {
+  const { count } = await db.documentVersion.updateMany({ where: stillOurs(claim), data: { parsedText } });
+  return count === 1;
+}
+
+/** extracting -> extracted, values and status together. False if the claim was superseded or taken over. */
+export function commitExtraction(db: PrismaClient, claim: Claim, parsedText: string, values: NewValue[]) {
+  return db.$transaction(async (tx) => {
+    await lockDocument(tx, claim.documentId);
+    const { count } = await tx.documentVersion.updateMany({
+      where: stillOurs(claim),
+      data: { status: 'extracted', parsedText, error: null },
+    });
+    if (count === 0) return false;
+    await tx.extractedValue.createMany({
+      data: values.map((value) => ({ ...value, versionId: claim.versionId })),
+    });
+    return true;
+  });
+}
+
+/** extracting -> failed. */
+export async function failExtraction(db: PrismaClient, claim: Claim, error: string) {
+  const { count } = await db.documentVersion.updateMany({
+    where: stillOurs(claim),
+    data: { status: 'failed', error },
+  });
+  return count === 1;
+}
+
+/** Runs whose worker died: back to queued, or failed once the attempt budget is spent. */
+export async function recoverStale(db: PrismaClient, staleAfterMs = DEFAULT_STALE_AFTER_MS) {
+  const now = new Date();
+  const stale = await db.documentVersion.findMany({
+    where: { status: 'extracting', claimedAt: { lt: new Date(now.getTime() - staleAfterMs) } },
+    select: { id: true, attempts: true, maxAttempts: true },
+  });
+  const error = 'worker stopped before finishing';
+  const recovered: { id: string; status: 'queued' | 'failed' }[] = [];
+  for (const { id, attempts, maxAttempts } of stale) {
+    const status = attempts >= maxAttempts ? 'failed' : 'queued';
+    const changed = await db.$transaction(async (tx) => {
+      const { count } = await tx.documentVersion.updateMany({
+        where: { id, status: 'extracting', attempts },
+        data: { status, error: status === 'failed' ? `${error} (${attempts} attempts)` : null },
+      });
+      if (count === 0) return false;
+      await tx.extractionAttempt.updateMany({
+        where: { versionId: id, attempt: attempts, finishedAt: null },
+        data: { error, finishedAt: now },
+      });
+      return true;
+    });
+    if (changed) recovered.push({ id, status });
+  }
+  return recovered;
+}
+
+export async function queuedVersionIds(db: PrismaClient) {
+  const queued = await db.documentVersion.findMany({
+    where: { status: 'queued' },
+    select: { id: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  return queued.map(({ id }) => id);
+}
+
+/** Appends a review. Only values of the document's latest extracted version can be reviewed. */
+export function reviewValue(
+  db: PrismaClient,
+  valueId: string,
+  review: { action: ReviewAction; correctedValue?: string; note?: string },
+) {
+  return db.$transaction(async (tx) => {
+    const value = await tx.extractedValue.findUnique({
+      where: { id: valueId },
+      select: { versionId: true, version: { select: { documentId: true } } },
+    });
+    if (!value) throw new NotFoundError(`value ${valueId} not found`);
+    const { documentId } = value.version;
+    await lockDocument(tx, documentId);
+    const reviewable = await tx.documentVersion.findFirstOrThrow({
+      where: { documentId, status: 'extracted' },
+      orderBy: { versionNumber: 'desc' },
+      select: versionSummary,
+    });
+    if (reviewable.id !== value.versionId) {
+      throw new ConflictError(`only version ${reviewable.versionNumber} can be reviewed now`);
+    }
+    return tx.review.create({ data: { valueId, ...review } });
+  });
+}

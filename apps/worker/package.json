@@ -4,11 +4,14 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "test": "vitest run --dir src",
     "lint": "eslint ."
   },
   "dependencies": {
+    "@lomi/core": "workspace:*",
     "@lomi/db": "workspace:*",
     "@lomi/shared": "workspace:*",
-    "bullmq": "5.81.6"
+    "bullmq": "5.81.6",
+    "unpdf": "2.2.3"
   }
 }
