@@ -7,27 +7,67 @@
 
 ## Stack
 
+- Node 24
 - pnpm + Turborepo
 - `apps/api`: NestJS (HTTP + reconciler)
-- `apps/worker`: NestJS, standalone BullMQ processor
+- `apps/worker`: plain TypeScript BullMQ processor (no NestJS)
 - `apps/web`: Vite + React + TanStack Query
-- `packages/db`: Prisma + Postgres
+- `packages/db`: Prisma 6.19.3, pinned (npm's `latest` is an 8.0 release candidate) + Postgres
 - `packages/core`: pure logic, no I/O
 - `packages/shared`: zod schemas, DTOs
 - BullMQ + Redis
+- `unpdf` 2.2.3 for PDF text. Needs Node 22+ (it crashes on Node 20).
 - Anthropic SDK with structured output
 - Vitest
 
+## Out of scope
+
+Deployment, auth, highlighting the quote inside the full document, S3-style storage.
+
 ## Design rules
 
-- Postgres is the only source of truth; Redis only wakes workers.
-- BullMQ `jobId` = `versionId`; enqueue only after the DB commit.
-- A reconciler re-enqueues `queued` / stale-`extracting` versions on boot and every 30s (covers restarts, crashes, Redis `FLUSHALL`).
-- The worker claims via a conditional `UPDATE` and writes values + status in one transaction; `unique(versionId, field)` prevents duplicates.
-- Evidence must appear verbatim in that version's parsed text (whitespace-normalized), otherwise it's a gap with `value: null` + a reason. Never guess.
+### Storage and queue
+
+- Postgres is the only source of truth; Redis only wakes workers. PDFs, parsed text, errors, prompts and raw LLM responses live in Postgres.
+- BullMQ `jobId` = `versionId`, with `removeOnComplete` and `removeOnFail` (while a job exists, even a finished one, `add` with its id does nothing). No BullMQ retries.
+- Enqueue only after the DB commit, without awaiting it in the request. Always catch and log the error; the reconciler is the safety net.
+- Containers have a restart policy.
+- Seeding is idempotent: upsert by the manifest's ids, version 1 only.
+
+### Job lifecycle
+
+- Statuses: `queued`, `extracting`, `extracted`, `failed`, `superseded` (never on a current version).
+- The worker claims with a conditional `UPDATE` from `queued` only: sets `claimedAt`, increments `attempts`.
+- `attempts` is never reset. Success and failure writes require `status = extracting` and the same `attempts`.
+- The whole LLM call is capped at 90s. Stale = `extracting` with `claimedAt` older than 2 minutes. No heartbeat.
+- Reconciler (on boot and every 30s): stale -> `queued`, or `failed` if `attempts >= maxAttempts`; then re-enqueue every `queued` version.
+- `maxAttempts` (default 3) only bounds recovery of stale (crashed) runs. A parse or LLM error goes straight to `failed`.
+- Values + status are written in one transaction; `unique(versionId, field)` prevents duplicates.
+- Retry: `POST /documents/:id/retry`, `failed` -> `queued`, latest version only; sets `maxAttempts = attempts + 3`.
+
+### Extraction and evidence
+
+- Parse in the worker, never during upload. Send the model exactly the stored parsed text, not the PDF.
+- Parse error, empty text, refusal, truncated or malformed reply -> `failed` with `error`, never gaps.
+- One row per expected field (from `fixtures/expected-fields.json`), not per item the model returns.
+- Evidence must be non-empty and appear verbatim in that version's parsed text (whitespace-normalized), otherwise it's a gap with `value: null` + a reason. Never guess.
+- Every claim creates an `ExtractionAttempt` row (`versionId`, `attempt`, `prompt`, `rawResponse`, `error`, `startedAt`, `finishedAt`). The worker fills it in even when its result is discarded. `DocumentVersion` holds no prompt or raw response.
+- Known limit (say so in the README): a real quote with a wrong value passes; the reviewer catches it.
+
+### Versions, reviews, carry-over
+
+- A new version supersedes `queued` / `extracting` ones in the same transaction that creates it. Nothing is ever deleted, and old versions stay readable through the API.
+- `unique(documentId, versionNumber)`.
+- Upload, review and extraction commit all lock the `Document` row first.
+- Reviews are allowed only on the latest `extracted` version.
 - Corrections are append-only `Review` rows; effective value = `corrected ?? extracted`.
-- Carry-over: same field + same normalized evidence + same value -> `carried_over`. Invoice v2 must leave exactly `due_date` and `total_amount` pending.
-- A new version uploaded mid-extraction supersedes the old one; nothing is ever deleted.
+- Carry-over is computed inside the commit, against the latest earlier `extracted` version (not necessarily N-1). A field is carried when both hold:
+  - the new value equals the previous **extracted** value (never the correction), normalized by type (money, date, percent, number; strings ignore case);
+  - the previous quote appears in the new parsed text (whitespace-normalized).
+- A carried row keeps the previous quote, and the previous latest review is copied with `carriedFromReviewId`.
+- Each value links to the previous one with `previousValueId`.
+- Unreviewed values stay pending; gaps never carry over.
+- With v1 fully reviewed, invoice v2 must leave exactly `due_date` and `total_amount` pending.
 
 ## Working agreement
 
