@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { countStates, effectiveValue, reviewState } from './review.js';
+import { countStates, effectiveValue, reviewableVersion, reviewState } from './review.js';
 
 const approved = { action: 'approved', correctedValue: null, carriedFromReviewId: null } as const;
 const corrected = { action: 'corrected', correctedValue: '12', carriedFromReviewId: null } as const;
@@ -30,4 +30,15 @@ it('counts each value in exactly one bucket', () => {
     corrected: 1,
     carriedOver: 1,
   });
+});
+
+it('reviews the latest extracted version, even when a newer one is running or has failed', () => {
+  const version = (versionNumber: number, status: 'extracted' | 'failed' | 'queued' | 'superseded') => ({
+    versionNumber,
+    status,
+  });
+
+  expect(reviewableVersion([version(1, 'extracted'), version(2, 'failed')])?.versionNumber).toBe(1);
+  expect(reviewableVersion([version(3, 'queued'), version(2, 'extracted'), version(1, 'extracted')])?.versionNumber).toBe(2);
+  expect(reviewableVersion([version(1, 'superseded'), version(2, 'failed')])).toBeUndefined();
 });

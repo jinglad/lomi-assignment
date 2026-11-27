@@ -34,29 +34,67 @@ export const expectedFieldsSchema = z.record(
 export type ExpectedFields = z.infer<typeof expectedFieldsSchema>;
 export type ExpectedField = ExpectedFields[DocumentType][number];
 
+// Named values instead of bare strings. `as const` objects rather than TS `enum`, so the plain
+// strings that come from Prisma and from JSON are still assignable without casts.
+export const VersionStatus = {
+  Queued: 'queued',
+  Extracting: 'extracting',
+  Extracted: 'extracted',
+  Failed: 'failed',
+  Superseded: 'superseded',
+} as const;
+export type VersionStatus = (typeof VersionStatus)[keyof typeof VersionStatus];
+
+/** Where a value's review stands. Derived from its latest review, never stored. */
+export const ReviewState = {
+  Pending: 'pending',
+  Approved: 'approved',
+  Corrected: 'corrected',
+  CarriedOver: 'carried_over',
+} as const;
+export type ReviewState = (typeof ReviewState)[keyof typeof ReviewState];
+
+/** What a stored review says. */
+export const ReviewAction = { Approved: 'approved', Corrected: 'corrected' } as const;
+export type ReviewAction = (typeof ReviewAction)[keyof typeof ReviewAction];
+
+/** What a reviewer asks for in a request. */
+export const ReviewRequestAction = { Approve: 'approve', Correct: 'correct' } as const;
+
 /** Body of POST /values/:id/review. */
 export const reviewRequest = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('approve'), note: z.string().max(2000).optional() }),
+  z.object({ action: z.literal(ReviewRequestAction.Approve), note: z.string().max(2000).optional() }),
   z.object({
-    action: z.literal('correct'),
+    action: z.literal(ReviewRequestAction.Correct),
     value: z.string().trim().min(1).max(2000),
     note: z.string().max(2000).optional(),
   }),
 ]);
 export type ReviewRequest = z.infer<typeof reviewRequest>;
 
-export type VersionStatus = 'queued' | 'extracting' | 'extracted' | 'failed' | 'superseded';
-export type ReviewState = 'pending' | 'approved' | 'corrected' | 'carried_over';
-
-export type ValueView = {
-  id: string;
-  field: string;
+/** What was read for one field of one version, and where its review stands. */
+export type ValueSummary = {
   value: string | null;
   evidence: string | null;
   gapReason: string | null;
   effectiveValue: string | null;
   reviewState: ReviewState;
-  review: { action: 'approved' | 'corrected'; correctedValue: string | null; note: string | null } | null;
+  review: { action: ReviewAction; correctedValue: string | null; note: string | null } | null;
+};
+
+export type ValueView = ValueSummary & {
+  id: string;
+  field: string;
+  /** The same field in the latest extracted version before this one. */
+  previous: (ValueSummary & { version: number }) | null;
+};
+
+export type VersionInfo = {
+  number: number;
+  status: VersionStatus;
+  error: string | null;
+  /** When the latest extraction attempt started (ISO). */
+  claimedAt: string | null;
 };
 
 export type DocumentView = {
@@ -64,13 +102,20 @@ export type DocumentView = {
   type: DocumentType;
   title: string;
   latestVersion: number;
-  version: { number: number; status: VersionStatus; error: string | null };
+  /** The only version whose values accept reviews; null if none has been extracted. */
+  reviewableVersion: number | null;
+  version: VersionInfo;
+  /** Every version, newest first. */
+  versions: { number: number; status: VersionStatus }[];
   values: ValueView[];
 };
 
 export type Progress = {
+  /** The current (latest) version and its status. */
   version: number;
   status: VersionStatus;
+  /** The version the counts below describe: the one a reviewer can act on. */
+  reviewableVersion: number | null;
   total: number;
   pending: number;
   approved: number;
@@ -78,9 +123,11 @@ export type Progress = {
   carriedOver: number;
 };
 
-export type ReviewCounts = Omit<Progress, 'version' | 'status'>;
+export type ReviewCounts = Omit<Progress, 'version' | 'status' | 'reviewableVersion'>;
 
-/** One row of GET /documents; progress is that of the current (latest) version. */
-export type DocumentSummary = Pick<DocumentView, 'id' | 'type' | 'title' | 'version'> & { progress: ReviewCounts };
+/** One row of GET /documents: the current version, and progress on the reviewable one. */
+export type DocumentSummary = Pick<DocumentView, 'id' | 'type' | 'title' | 'version' | 'reviewableVersion'> & {
+  progress: ReviewCounts;
+};
 
 export type Health = { db: boolean; redis: boolean };

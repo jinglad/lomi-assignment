@@ -1,6 +1,6 @@
 # Document review
 
-PDFs in, LLM-extracted values out, each one checked by a human. Work in progress: the review UI is not built yet.
+PDFs in, LLM-extracted values out, each one checked by a human.
 
 ## Run
 
@@ -11,6 +11,15 @@ docker compose up
 First copy `.env.example` to `.env` and add your `ANTHROPIC_API_KEY`. Web: http://127.0.0.1:8080. API: http://127.0.0.1:3000.
 
 Without a key everything starts, and each extraction ends `failed` saying so: add the key, run `docker compose up -d`, then retry. The model is `EXTRACTION_MODEL` (default `claude-haiku-5-5`).
+
+## What to click first
+
+1. Open http://127.0.0.1:8080. Documents with values to review are listed first.
+2. Open the invoice. Approve each value, or correct it with an optional note.
+3. Back on the list, upload `fixtures/documents/invoice-001.v2.pdf` as a new version of the invoice.
+4. Open it again: only the due date and total amount need review, each beside its previous value. The rest are carried over.
+
+The page polls only while something is queued or extracting. Older versions are in the version picker. Reviews go to the latest *extracted* version, in the API and the UI alike: while a newer one is running or has failed, that is an older version. Every other version is read-only.
 
 ## API
 

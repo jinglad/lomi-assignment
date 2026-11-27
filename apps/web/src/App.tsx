@@ -1,24 +1,24 @@
-import type { Health } from '@lomi/shared';
-import { useQuery } from '@tanstack/react-query';
+import { useSyncExternalStore } from 'react';
+import { DocumentDetail } from './DocumentDetail';
+import { DocumentList } from './DocumentList';
 
+const onHashChange = (notify: () => void) => {
+  window.addEventListener('hashchange', notify);
+  return () => window.removeEventListener('hashchange', notify);
+};
+
+// Two pages, so the URL hash is the router: #/documents/:id and #/documents/:id/versions/:n
 export function App() {
-  const health = useQuery({
-    queryKey: ['health'],
-    queryFn: async (): Promise<Health> => {
-      const response = await fetch('/api/health');
-      if (!response.ok) throw new Error(`API returned ${response.status}`);
-      return response.json();
-    },
-  });
+  const hash = useSyncExternalStore(onHashChange, () => window.location.hash);
+  const [, id, version] = hash.match(/^#\/documents\/([^/]+)(?:\/versions\/(\d+))?$/) ?? [];
 
   return (
     <main>
-      <h1>Document review</h1>
-      <p role="status">
-        {health.isPending && 'Checking the API…'}
-        {health.isError && `Not ready: ${health.error.message}`}
-        {health.isSuccess && 'API, Postgres and Redis are up.'}
-      </p>
+      {id ? (
+        <DocumentDetail key={id} id={id} version={version ? Number(version) : undefined} />
+      ) : (
+        <DocumentList />
+      )}
     </main>
   );
 }

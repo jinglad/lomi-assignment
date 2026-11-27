@@ -66,21 +66,23 @@ Deployment, auth, highlighting the quote inside the full document, S3-style stor
 - A new version supersedes `queued` / `extracting` ones in the same transaction that creates it. Nothing is ever deleted, and old versions stay readable through the API.
 - `unique(documentId, versionNumber)`.
 - Upload, review and extraction commit all lock the `Document` row first.
-- Reviews are allowed only on the latest `extracted` version.
+- Reviews are allowed only on the latest `extracted` version. The rule is `reviewableVersion` in `packages/core`; the API enforces it, and views, progress and the UI follow it. Progress counts describe that version.
 - Corrections are append-only `Review` rows; effective value = `corrected ?? extracted`.
 - Carry-over is computed inside the commit, against the latest earlier `extracted` version (not necessarily N-1). A field is carried when both hold:
   - the new value equals the previous **extracted** value (never the correction), normalized by type (money, date, percent, number; strings ignore case);
   - the previous quote appears in the new parsed text (whitespace-normalized).
 - A carried row keeps the previous quote, and the previous latest review is copied with `carriedFromReviewId`.
 - Each value links to the previous one with `previousValueId`.
-- Unreviewed values stay pending; gaps never carry over.
+- Unreviewed values stay pending; gaps never carry over (deliberate).
 - With v1 fully reviewed, invoice v2 must leave exactly `due_date` and `total_amount` pending.
 
 ## Where things are
 
 - All version status changes and reviews: `packages/db/src/lifecycle.ts`. Add new transitions there, guarded.
 - Pure extraction rules (prompt, reply validation, evidence check, carry-over): `packages/core`. The model call: `apps/worker/src/llm.ts`.
+- UI: `apps/web/src`. Ordering and wording live in `view-model.ts` (tested); two pages routed by URL hash; plain CSS, no component or router library.
 - `pnpm test` (unit, mocked model), `pnpm test:integration` (needs the stack), `pnpm scenarios` (restart, kill and `FLUSHALL` with a fake model, about 3 minutes).
+- `pnpm e2e`: UI click-through in installed Chrome on a throwaway stack with the fake model (`scripts/e2e/`, no npm dependencies, a few minutes).
 - Never run tests or scenarios against the real API; real calls are deliberate and few.
 
 ## Working agreement

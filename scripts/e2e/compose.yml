@@ -1,0 +1,6 @@
+# Overrides for `pnpm e2e`: other ports, so the throwaway stack runs beside your own.
+services:
+  api:
+    ports: !override ['127.0.0.1:3100:3000']
+  web:
+    ports: !override ['127.0.0.1:8180:80']

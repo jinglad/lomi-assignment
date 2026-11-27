@@ -76,11 +76,17 @@ export class DocumentsController {
 
   @Get(':id/progress')
   async progress(@Param('id') id: string): Promise<Progress> {
-    const { version, values } = await loadDocument(this.db, id);
+    const current = await loadDocument(this.db, id);
+    const { reviewableVersion, version } = current;
+    const counted =
+      reviewableVersion === null || reviewableVersion === version.number
+        ? current
+        : await loadDocument(this.db, id, reviewableVersion);
     return {
       version: version.number,
       status: version.status,
-      ...countStates(values.map((value) => value.reviewState)),
+      reviewableVersion,
+      ...countStates(counted.values.map((value) => value.reviewState)),
     };
   }
 }

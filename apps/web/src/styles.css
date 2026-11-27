@@ -1,0 +1,127 @@
+/* Plain on purpose. One signal colour: highlighter amber means "needs your eyes". */
+:root {
+  --ink: #1d2430;
+  --muted: #5b6472;
+  --rule: #d8dce2;
+  --paper: #ffffff;
+  --surface: #f5f6f8;
+  --highlight: #ffd43b;
+  --highlight-wash: #fff7d1;
+  --approved: #1c6b46;
+  --corrected: #1b57a8;
+  --failed: #a8231a;
+  color: var(--ink);
+  background: var(--surface);
+  font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+body { margin: 0; }
+main { max-width: 62rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+h1 { font-size: 1.5rem; line-height: 1.25; margin: 0.25rem 0; }
+h2 { font-size: 1.1rem; margin: 1.5rem 0 0.75rem; }
+h3 { font-size: 1rem; margin: 0; }
+h4 { font-size: 0.85rem; font-weight: 600; color: var(--muted); margin: 0 0 0.25rem; }
+p { margin: 0.35rem 0; }
+a { color: var(--corrected); }
+.muted, .counts { color: var(--muted); font-weight: 400; }
+.counts { font-size: 0.8rem; margin-top: 0.25rem; }
+.error { color: var(--failed); }
+.headline { font-size: 1.1rem; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 1.25rem; }
+
+button, .button, input, select { font: inherit; color: inherit; }
+button, .button {
+  display: inline-block;
+  padding: 0.35rem 0.8rem;
+  background: var(--paper);
+  border: 1px solid #aeb5c0;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button.primary { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+button:disabled { opacity: 0.55; cursor: default; }
+input, select { padding: 0.3rem 0.45rem; border: 1px solid #aeb5c0; border-radius: 4px; background: var(--paper); }
+:focus-visible, .button:focus-within { outline: 3px solid var(--corrected); outline-offset: 2px; }
+label { display: inline-flex; align-items: center; gap: 0.5rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* A titled form with labels above its fields, so none of it reads as a filter for the list below. */
+.upload {
+  margin: 1rem 0 2rem;
+  padding: 0.85rem 1rem 1rem;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+.upload h2 { margin: 0 0 0.6rem; }
+.upload-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem 1.25rem; }
+.upload-fields label { display: grid; gap: 0.2rem; font-size: 0.85rem; font-weight: 600; }
+.upload-fields :is(select, input) { height: 2.25rem; box-sizing: border-box; font-size: 0.95rem; font-weight: 400; }
+
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--rule); }
+th, td { padding: 0.65rem 0.75rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
+th { font-size: 0.85rem; color: var(--muted); }
+tr.needs-review td:first-child { box-shadow: inset 5px 0 0 var(--highlight); }
+td.title a { font-weight: 600; }
+td.title .error { font-size: 0.85rem; max-width: 22rem; }
+
+.status.failed { color: var(--failed); font-weight: 600; }
+.status.queued, .status.extracting { color: var(--corrected); }
+.status.superseded { color: var(--muted); }
+
+.badge {
+  display: inline-block;
+  padding: 0.05rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.badge.pending { background: var(--highlight); border-color: var(--highlight); color: var(--ink); }
+.badge.approved { color: var(--approved); }
+.badge.corrected { color: var(--corrected); }
+.badge.carried_over { color: var(--muted); border-style: dashed; }
+
+.notice { padding: 0.75rem 1rem; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; }
+.notice.failed { border-color: var(--failed); }
+
+.to-review { background: linear-gradient(transparent 55%, var(--highlight) 55%); }
+
+.fields { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.field { padding: 0.75rem 1rem; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; }
+.field.pending { border-left: 6px solid var(--highlight); }
+/* Already reviewed work recedes, and carried-over work most of all. */
+.field.carried_over { background: transparent; border-style: dashed; }
+.field-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+
+.reading .value { font-size: 1.15rem; font-weight: 600; overflow-wrap: anywhere; }
+.value.gap { color: var(--failed); }
+/* Document text is set in a serif so it never reads as the app's own words. */
+blockquote {
+  margin: 0.25rem 0;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--rule);
+  font-family: Georgia, 'Times New Roman', serif;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.field.pending > .reading blockquote, .field.pending .compare section:last-child blockquote {
+  background: var(--highlight-wash);
+  border-left-color: var(--highlight);
+}
+.gap-reason { font-style: italic; color: var(--muted); }
+
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 0.5rem; }
+.compare section { min-width: 0; }
+.compare .before { padding-right: 1rem; border-right: 1px solid var(--rule); color: var(--muted); }
+@media (max-width: 40rem) {
+  .compare { grid-template-columns: 1fr; }
+  .compare .before { border-right: 0; border-bottom: 1px solid var(--rule); padding: 0 0 0.5rem; }
+}
+
+.verdict { font-size: 0.9rem; font-weight: 600; }
+.actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+.correction { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
+.correction label { display: grid; gap: 0.2rem; }

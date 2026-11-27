@@ -1,5 +1,5 @@
 // Every status change of a document version happens in this file, and each one is guarded.
-import { planCarryOver, type ValueRow } from '@lomi/core';
+import { planCarryOver, reviewableVersion, type ValueRow } from '@lomi/core';
 import type { ExpectedField } from '@lomi/shared';
 import type { DocumentType, Prisma, PrismaClient, ReviewAction } from '@prisma/client';
 
@@ -211,7 +211,7 @@ export async function queuedVersionIds(db: PrismaClient) {
   return queued.map(({ id }) => id);
 }
 
-/** Appends a review. Only values of the document's latest extracted version can be reviewed. */
+/** Appends a review. Only values of the reviewable version (see `reviewableVersion`) are accepted. */
 export function reviewValue(
   db: PrismaClient,
   valueId: string,
@@ -225,11 +225,9 @@ export function reviewValue(
     if (!value) throw new NotFoundError(`value ${valueId} not found`);
     const { documentId } = value.version;
     await lockDocument(tx, documentId);
-    const reviewable = await tx.documentVersion.findFirstOrThrow({
-      where: { documentId, status: 'extracted' },
-      orderBy: { versionNumber: 'desc' },
-      select: versionSummary,
-    });
+    const versions = await tx.documentVersion.findMany({ where: { documentId }, select: versionSummary });
+    // The value exists, so at least its own version was extracted.
+    const reviewable = reviewableVersion(versions)!;
     if (reviewable.id !== value.versionId) {
       throw new ConflictError(`only version ${reviewable.versionNumber} can be reviewed now`);
     }
