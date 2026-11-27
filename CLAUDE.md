@@ -9,16 +9,18 @@
 
 - Node 24
 - pnpm + Turborepo
+- TypeScript 5.9 (7 is outside what typescript-eslint supports), ESM everywhere, ESLint, exact version pins
 - `apps/api`: NestJS (HTTP + reconciler)
 - `apps/worker`: plain TypeScript BullMQ processor (no NestJS)
-- `apps/web`: Vite + React + TanStack Query
+- `apps/web`: Vite + React + TanStack Query, served by nginx, which proxies `/api` to the API
 - `packages/db`: Prisma 6.19.3, pinned (npm's `latest` is an 8.0 release candidate) + Postgres
 - `packages/core`: pure logic, no I/O
 - `packages/shared`: zod schemas, DTOs
-- BullMQ + Redis
+- BullMQ 5 + Redis (BullMQ 6 needs a separately installed Redis client)
 - `unpdf` 2.2.3 for PDF text. Needs Node 22+ (it crashes on Node 20).
-- Anthropic SDK with structured output
+- Anthropic SDK with structured output. Model from `ANTHROPIC_MODEL`, default `claude-haiku-5-5` (one-page docs with 5-6 fields don't need a big model).
 - Vitest
+- Images stay multi-arch: no `platform:` pins; reviewers will likely run x86.
 
 ## Out of scope
 
@@ -41,7 +43,8 @@ Deployment, auth, highlighting the quote inside the full document, S3-style stor
 - `attempts` is never reset. Success and failure writes require `status = extracting` and the same `attempts`.
 - The whole LLM call is capped at 90s. Stale = `extracting` with `claimedAt` older than 2 minutes. No heartbeat.
 - Reconciler (on boot and every 30s): stale -> `queued`, or `failed` if `attempts >= maxAttempts`; then re-enqueue every `queued` version.
-- `maxAttempts` (default 3) only bounds recovery of stale (crashed) runs. A parse or LLM error goes straight to `failed`.
+- `maxAttempts` (default 3) only bounds recovery of stale (crashed) runs.
+- No auto-retry for errors: crash -> reconciler; transient API errors -> SDK retries; everything else (broken PDF, refusal, bad reply) -> `failed` + manual retry. It would fail the same way again and cost money.
 - Values + status are written in one transaction; `unique(versionId, field)` prevents duplicates.
 - Retry: `POST /documents/:id/retry`, `failed` -> `queued`, latest version only; sets `maxAttempts = attempts + 3`.
 
@@ -75,3 +78,5 @@ Deployment, auth, highlighting the quote inside the full document, S3-style stor
 - Keep business logic in `packages/core`, with tests.
 - No new libraries or infrastructure without asking.
 - Prefer simple and explainable over clever.
+- Never print `.env` or its values (including via `docker compose config`): session logs get published.
+- `pnpm db:check` re-runs the DB constraint checks against the compose Postgres. Run it after any migration.

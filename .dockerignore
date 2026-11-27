@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+**/.turbo
+.git
+# never bake the API key into an image
+.env
+.env.*
+coverage
+**/*.log
+**/.DS_Store

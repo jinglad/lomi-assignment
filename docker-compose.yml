@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: lomi
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the temporary server that runs during initdb only listens on the socket.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'lomi']
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  api:
+    build: { context: ., target: app }
+    # Migrate and seed before serving; both are safe to repeat on every start.
+    command: >
+      sh -c "cd packages/db && node_modules/.bin/prisma migrate deploy && node dist/seed.js
+      && cd ../../apps/api && exec node dist/main.js"
+    environment: &app-env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/lomi
+      REDIS_URL: redis://redis:6379
+    ports: ['127.0.0.1:3000:3000']
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 3s
+      retries: 30
+    init: true
+    restart: unless-stopped
+
+  worker:
+    build: { context: ., target: app }
+    working_dir: /app/apps/worker
+    command: node dist/main.js
+    environment:
+      <<: *app-env
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+    depends_on:
+      # api applies the migrations before it turns healthy
+      api: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    init: true
+    restart: unless-stopped
+
+  web:
+    build: { context: ., target: web }
+    ports: ['127.0.0.1:8080:80']
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  pgdata:

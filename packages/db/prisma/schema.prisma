@@ -1,0 +1,101 @@
+// CHECK constraints can't be expressed here; they live at the end of the init migration.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DocumentType {
+  invoice
+  lease
+  market_report
+}
+
+enum VersionStatus {
+  queued
+  extracting
+  extracted
+  failed
+  superseded
+}
+
+enum ReviewAction {
+  approved
+  corrected
+}
+
+model Document {
+  id        String            @id @default(cuid()) // seed passes the manifest id
+  type      DocumentType
+  title     String
+  createdAt DateTime          @default(now())
+  versions  DocumentVersion[]
+}
+
+model DocumentVersion {
+  id                 String              @id @default(cuid()) // also the BullMQ jobId
+  documentId         String
+  document           Document            @relation(fields: [documentId], references: [id])
+  versionNumber      Int
+  pdf                Bytes
+  status             VersionStatus       @default(queued)
+  attempts           Int                 @default(0) // never reset; fences stale writers
+  maxAttempts        Int                 @default(3) // retry sets attempts + 3
+  claimedAt          DateTime?
+  error              String?
+  parsedText         String?
+  createdAt          DateTime            @default(now())
+  values             ExtractedValue[]
+  extractionAttempts ExtractionAttempt[]
+
+  @@unique([documentId, versionNumber])
+  @@index([status])
+}
+
+model ExtractionAttempt {
+  versionId   String
+  version     DocumentVersion @relation(fields: [versionId], references: [id])
+  attempt     Int
+  prompt      String?
+  rawResponse String?
+  error       String?
+  startedAt   DateTime        @default(now())
+  finishedAt  DateTime?
+
+  @@id([versionId, attempt])
+}
+
+model ExtractedValue {
+  id              String           @id @default(cuid())
+  versionId       String
+  version         DocumentVersion  @relation(fields: [versionId], references: [id])
+  field           String
+  value           String? // what the model read; null = gap
+  evidence        String?
+  gapReason       String?
+  previousValueId String?
+  previousValue   ExtractedValue?  @relation("history", fields: [previousValueId], references: [id])
+  nextValues      ExtractedValue[] @relation("history")
+  reviews         Review[]
+
+  @@unique([versionId, field])
+}
+
+model Review {
+  id                  Int            @id @default(autoincrement()) // highest id = latest
+  valueId             String
+  value               ExtractedValue @relation(fields: [valueId], references: [id])
+  action              ReviewAction
+  correctedValue      String?
+  note                String?
+  carriedFromReviewId Int?
+  carriedFrom         Review?        @relation("carry", fields: [carriedFromReviewId], references: [id])
+  carriedTo           Review[]       @relation("carry")
+  createdAt           DateTime       @default(now())
+
+  @@index([valueId])
+}
