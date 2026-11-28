@@ -16,6 +16,14 @@ const form = (fields: Record<string, string | File>) => {
   return { method: 'POST', body };
 };
 
+const DOCUMENTS = 'documents';
+
+/** One place for the cache keys, so invalidating `documents` always covers the detail pages. */
+export const queryKeys = {
+  documents: [DOCUMENTS],
+  document: (id: string, version?: number) => [DOCUMENTS, id, version ?? 'latest'],
+};
+
 export const api = {
   list: () => request<DocumentSummary[]>('/documents'),
   get: (id: string, version?: number) =>

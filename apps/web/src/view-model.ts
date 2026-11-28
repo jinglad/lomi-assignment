@@ -10,11 +10,17 @@ import {
 
 export const isInProgress = (status: VersionStatus) => status === VersionStatus.Queued || status === VersionStatus.Extracting;
 
-/** Values to review come first, then failures, then work in progress, then finished documents. */
+const MS_PER_SECOND = 1000;
+const SECONDS_PER_MINUTE = 60;
+const CLOCK_DIGITS = 2;
+
+/** List order: values to review, then failures, then work in progress, then finished documents. */
+const Attention = { NeedsReview: 0, Failed: 1, InProgress: 2, Done: 3 } as const;
+
 const attentionRank = ({ version, progress }: DocumentSummary) => {
-  if (progress.pending > 0) return 0;
-  if (version.status === VersionStatus.Failed) return 1;
-  return isInProgress(version.status) ? 2 : 3;
+  if (progress.pending > 0) return Attention.NeedsReview;
+  if (version.status === VersionStatus.Failed) return Attention.Failed;
+  return isInProgress(version.status) ? Attention.InProgress : Attention.Done;
 };
 
 export const byAttention = (documents: DocumentSummary[]) =>
@@ -52,9 +58,10 @@ export function describeReview({ value, review, reviewState }: ValueSummary) {
 }
 
 export function elapsed(since: string, now: number) {
-  const seconds = Math.max(0, Math.floor((now - Date.parse(since)) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+  const seconds = Math.max(0, Math.floor((now - Date.parse(since)) / MS_PER_SECOND));
+  if (seconds < SECONDS_PER_MINUTE) return `${seconds}s`;
+  const rest = String(seconds % SECONDS_PER_MINUTE).padStart(CLOCK_DIGITS, '0');
+  return `${Math.floor(seconds / SECONDS_PER_MINUTE)}m ${rest}s`;
 }
 
 export function fieldLabel(field: string) {

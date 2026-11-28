@@ -1,7 +1,7 @@
 import { documentType, ReviewState, VersionStatus, type DocumentSummary } from '@lomi/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { FormEvent } from 'react';
-import { api } from './api';
+import { api, queryKeys } from './api';
 import { Status } from './Status';
 import { attentionHeadline, byAttention, confirmNewVersion, fieldLabel, isInProgress } from './view-model';
 
@@ -9,7 +9,7 @@ export const POLL_MS = 2000;
 
 export function DocumentList() {
   const query = useQuery({
-    queryKey: ['documents'],
+    queryKey: queryKeys.documents,
     queryFn: api.list,
     // Poll only while the server is still working on something.
     refetchInterval: ({ state }) =>
@@ -104,7 +104,7 @@ function NewVersion({ document }: { document: DocumentSummary }) {
   const queryClient = useQueryClient();
   const upload = useMutation({
     mutationFn: (file: File) => api.uploadVersion(document.id, file),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['documents'] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.documents }),
   });
   return (
     <>
@@ -141,7 +141,7 @@ function UploadDocument() {
       return api.upload(String(data.get('type')), data.get('file') as File);
     },
     onSuccess: (_, form) => form.reset(),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['documents'] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.documents }),
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

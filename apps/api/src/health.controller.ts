@@ -4,6 +4,8 @@ import type { Health } from '@lomi/shared';
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { Queue } from 'bullmq';
 
+const PROBE_TIMEOUT_MS = 2000;
+
 // A Redis command waits for reconnection instead of failing, so every probe needs a deadline.
 const isUp = (probe: Promise<unknown>) =>
   Promise.race([
@@ -11,7 +13,7 @@ const isUp = (probe: Promise<unknown>) =>
       () => true,
       () => false,
     ),
-    delay(2000, false, { ref: false }),
+    delay(PROBE_TIMEOUT_MS, false, { ref: false }),
   ]);
 
 @Controller('health')

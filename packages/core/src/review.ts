@@ -1,7 +1,7 @@
-import { VersionStatus, type ReviewCounts, type ReviewState } from '@lomi/shared';
+import { ReviewState, VersionStatus, type ReviewAction, type ReviewCounts } from '@lomi/shared';
 
 type LatestReview = {
-  action: 'approved' | 'corrected';
+  action: ReviewAction;
   correctedValue: string | null;
   carriedFromReviewId: number | null;
 };
@@ -19,8 +19,8 @@ export function reviewableVersion<T extends { versionNumber: number; status: Ver
 }
 
 export function reviewState(latest: LatestReview | undefined): ReviewState {
-  if (!latest) return 'pending';
-  return latest.carriedFromReviewId === null ? latest.action : 'carried_over';
+  if (!latest) return ReviewState.Pending;
+  return latest.carriedFromReviewId === null ? latest.action : ReviewState.CarriedOver;
 }
 
 export function effectiveValue(extracted: string | null, latest: LatestReview | undefined) {
@@ -31,9 +31,9 @@ export function countStates(states: ReviewState[]): ReviewCounts {
   const count = (state: ReviewState) => states.filter((candidate) => candidate === state).length;
   return {
     total: states.length,
-    pending: count('pending'),
-    approved: count('approved'),
-    corrected: count('corrected'),
-    carriedOver: count('carried_over'),
+    pending: count(ReviewState.Pending),
+    approved: count(ReviewState.Approved),
+    corrected: count(ReviewState.Corrected),
+    carriedOver: count(ReviewState.CarriedOver),
   };
 }

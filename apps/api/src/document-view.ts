@@ -1,9 +1,9 @@
 import { countStates, effectiveValue, reviewableVersion, reviewState } from '@lomi/core';
-import type { Prisma, PrismaClient } from '@lomi/db';
+import { Prisma, type PrismaClient } from '@lomi/db';
 import type { DocumentSummary, DocumentView, ValueSummary, ValueView, VersionInfo } from '@lomi/shared';
 import { NotFoundException } from '@nestjs/common';
 
-const withLatestReview = { reviews: { orderBy: { id: 'desc' }, take: 1 } } satisfies Prisma.ExtractedValueInclude;
+const withLatestReview = { reviews: { orderBy: { id: Prisma.SortOrder.desc }, take: 1 } } satisfies Prisma.ExtractedValueInclude;
 const withHistory = {
   ...withLatestReview,
   previousValue: { include: { ...withLatestReview, version: { select: { versionNumber: true } } } },
@@ -49,12 +49,12 @@ export async function loadValue(db: PrismaClient, id: string) {
 /** Newest documents first, each with its current version and the progress of its reviewable one. */
 export async function listDocuments(db: PrismaClient): Promise<DocumentSummary[]> {
   const documents = await db.document.findMany({
-    orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    orderBy: [{ createdAt: Prisma.SortOrder.desc }, { id: Prisma.SortOrder.asc }],
     select: {
       id: true,
       type: true,
       title: true,
-      versions: { orderBy: { versionNumber: 'desc' }, select: { id: true, ...versionColumns } },
+      versions: { orderBy: { versionNumber: Prisma.SortOrder.desc }, select: { id: true, ...versionColumns } },
     },
   });
   const rows = documents.map((document) => ({ ...document, reviewable: reviewableVersion(document.versions) }));
@@ -83,7 +83,7 @@ export async function loadDocument(db: PrismaClient, id: string, number?: number
       type: true,
       title: true,
       versions: {
-        orderBy: { versionNumber: 'desc' },
+        orderBy: { versionNumber: Prisma.SortOrder.desc },
         select: { id: true, ...versionColumns },
       },
     },
@@ -97,7 +97,7 @@ export async function loadDocument(db: PrismaClient, id: string, number?: number
   const values = await db.extractedValue.findMany({
     where: { versionId: version.id },
     include: withHistory,
-    orderBy: { field: 'asc' },
+    orderBy: { field: Prisma.SortOrder.asc },
   });
   return {
     id: document.id,

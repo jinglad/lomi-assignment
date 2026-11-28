@@ -91,5 +91,6 @@ Deployment, auth, highlighting the quote inside the full document, S3-style stor
 - Keep business logic in `packages/core`, with tests.
 - No new libraries or infrastructure without asking.
 - Prefer simple and explainable over clever.
+- No raw domain strings or unnamed numbers in source: values from `@lomi/shared`, `Prisma.SortOrder` for sorting, a named const for numbers. `pnpm lint` enforces it (`eslint.config.js`). Not covered: UI and error text, library syntax (routes, event names, JSON Schema), tests.
 - Never print `.env` or its values (including via `docker compose config`): session logs get published.
 - `pnpm db:check` re-runs the DB constraint checks against the compose Postgres. Run it after any migration.

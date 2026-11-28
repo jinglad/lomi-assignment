@@ -1,4 +1,4 @@
-import { jobOptions } from '@lomi/shared';
+import { EXTRACTION_JOB, jobOptions } from '@lomi/shared';
 import { Injectable, Logger } from '@nestjs/common';
 import { Queue } from 'bullmq';
 
@@ -13,7 +13,7 @@ export class ExtractionQueue {
    * and Postgres already holds the work, so the reconciler re-adds anything that gets lost.
    */
   enqueue(versionId: string): void {
-    this.queue.add('extract', {}, jobOptions(versionId)).catch((error: Error) => {
+    this.queue.add(EXTRACTION_JOB, {}, jobOptions(versionId)).catch((error: Error) => {
       this.logger.error(`could not enqueue ${versionId}: ${error.message}`);
     });
   }

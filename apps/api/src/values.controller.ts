@@ -1,5 +1,5 @@
 import { PrismaClient, reviewValue } from '@lomi/db';
-import { reviewRequest, type ValueView } from '@lomi/shared';
+import { ReviewAction, reviewRequest, ReviewRequestAction, type ValueView } from '@lomi/shared';
 import { BadRequestException, Body, Controller, Param, Post } from '@nestjs/common';
 import { loadValue } from './document-view.js';
 
@@ -19,9 +19,9 @@ export class ValuesController {
     await reviewValue(
       this.db,
       id,
-      data.action === 'approve'
-        ? { action: 'approved', note: data.note }
-        : { action: 'corrected', correctedValue: data.value, note: data.note },
+      data.action === ReviewRequestAction.Approve
+        ? { action: ReviewAction.Approved, note: data.note }
+        : { action: ReviewAction.Corrected, correctedValue: data.value, note: data.note },
     );
     return loadValue(this.db, id);
   }

@@ -1,8 +1,10 @@
-import type { ExpectedField } from '@lomi/shared';
+import { FieldType, type ExpectedField, type ReviewAction } from '@lomi/shared';
 import { normalizeWhitespace, quoteAppears } from './evidence.js';
 import type { ValueRow } from './rows.js';
 
-type Review = { action: 'approved' | 'corrected'; correctedValue: string | null; note: string | null };
+const DATE_PART_DIGITS = 2;
+
+type Review = { action: ReviewAction; correctedValue: string | null; note: string | null };
 
 /** A field of the previous extracted version, with its latest review if it has one. */
 export type PreviousValue = {
@@ -22,15 +24,15 @@ const isoDate = (text: string) => {
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
   const date = new Date(text);
   if (Number.isNaN(date.getTime())) return undefined;
-  const two = (part: number) => String(part).padStart(2, '0');
+  const two = (part: number) => String(part).padStart(DATE_PART_DIGITS, '0');
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 };
 
 /** The form two readings are compared in. Falls back to the plain text if it does not parse. */
 export function normalizeValue(type: ExpectedField['type'], value: string): string {
   const text = normalizeWhitespace(value).toLowerCase();
-  if (type === 'string') return text;
-  if (type === 'date') return isoDate(normalizeWhitespace(value)) ?? text;
+  if (type === FieldType.Text) return text;
+  if (type === FieldType.Date) return isoDate(normalizeWhitespace(value)) ?? text;
   const digits = text.replace(/usd|[$%,\s]/g, '');
   return digits && Number.isFinite(Number(digits)) ? String(Number(digits)) : text;
 }
@@ -48,7 +50,7 @@ export function planCarryOver(
 ): PlannedValue[] {
   return rows.map((row) => {
     const before = previous.find((candidate) => candidate.field === row.field);
-    const type = fields.find((candidate) => candidate.field === row.field)?.type ?? 'string';
+    const type = fields.find((candidate) => candidate.field === row.field)?.type ?? FieldType.Text;
     const fresh = { ...row, previousValueId: before?.id ?? null, carried: null };
 
     if (!before?.review || row.value === null || before.value === null || before.evidence === null) return fresh;

@@ -1,9 +1,9 @@
 // Every status change of a document version happens in this file, and each one is guarded.
 import { planCarryOver, reviewableVersion, type ValueRow } from '@lomi/core';
-import type { ExpectedField } from '@lomi/shared';
-import type { DocumentType, Prisma, PrismaClient, ReviewAction } from '@prisma/client';
+import { VersionStatus, type ExpectedField, type ReviewAction } from '@lomi/shared';
+import { Prisma, type DocumentType, type PrismaClient } from '@prisma/client';
 
-export const DEFAULT_STALE_AFTER_MS = 2 * 60_000;
+export const DEFAULT_STALE_AFTER_MS = 120_000; // two minutes
 const ATTEMPTS_PER_RETRY = 3;
 
 export class NotFoundError extends Error {}
@@ -29,7 +29,7 @@ async function lockDocument(tx: Prisma.TransactionClient, documentId: string) {
 const latestVersion = (tx: Prisma.TransactionClient, documentId: string) =>
   tx.documentVersion.findFirstOrThrow({
     where: { documentId },
-    orderBy: { versionNumber: 'desc' },
+    orderBy: { versionNumber: Prisma.SortOrder.desc },
     select: { ...versionSummary, attempts: true },
   });
 
@@ -51,8 +51,8 @@ export function addVersion(db: PrismaClient, documentId: string, pdf: Uint8Array
     await lockDocument(tx, documentId);
     const latest = await latestVersion(tx, documentId);
     await tx.documentVersion.updateMany({
-      where: { documentId, status: { in: ['queued', 'extracting'] } },
-      data: { status: 'superseded' },
+      where: { documentId, status: { in: [VersionStatus.Queued, VersionStatus.Extracting] } },
+      data: { status: VersionStatus.Superseded },
     });
     return tx.documentVersion.create({
       data: { documentId, versionNumber: latest.versionNumber + 1, pdf },
@@ -65,12 +65,12 @@ export function retryDocument(db: PrismaClient, documentId: string) {
   return db.$transaction(async (tx) => {
     await lockDocument(tx, documentId);
     const latest = await latestVersion(tx, documentId);
-    if (latest.status !== 'failed') {
+    if (latest.status !== VersionStatus.Failed) {
       throw new ConflictError(`version ${latest.versionNumber} is ${latest.status}; only a failed one can be retried`);
     }
     return tx.documentVersion.update({
       where: { id: latest.id },
-      data: { status: 'queued', error: null, maxAttempts: latest.attempts + ATTEMPTS_PER_RETRY },
+      data: { status: VersionStatus.Queued, error: null, maxAttempts: latest.attempts + ATTEMPTS_PER_RETRY },
       select: versionSummary,
     });
   });
@@ -80,8 +80,8 @@ export function retryDocument(db: PrismaClient, documentId: string) {
 export function claimVersion(db: PrismaClient, versionId: string): Promise<Claim | null> {
   return db.$transaction(async (tx) => {
     const { count } = await tx.documentVersion.updateMany({
-      where: { id: versionId, status: 'queued' },
-      data: { status: 'extracting', claimedAt: new Date(), attempts: { increment: 1 } },
+      where: { id: versionId, status: VersionStatus.Queued },
+      data: { status: VersionStatus.Extracting, claimedAt: new Date(), attempts: { increment: 1 } },
     });
     if (count === 0) return null;
     const version = await tx.documentVersion.findUniqueOrThrow({
@@ -117,7 +117,7 @@ export function recordAttempt(
 
 /** The fence: only the claim that is still current may finish a version. */
 const stillOurs = ({ versionId, attempt }: Claim) =>
-  ({ id: versionId, status: 'extracting', attempts: attempt }) as const;
+  ({ id: versionId, status: VersionStatus.Extracting, attempts: attempt }) as const;
 
 /**
  * Stores this version's text while the claim is still current. False means superseded or taken over:
@@ -131,9 +131,9 @@ export async function saveParsedText(db: PrismaClient, claim: Claim, parsedText:
 /** The fields of the latest *extracted* version before this one, which need not be N-1. */
 async function previousValues(tx: Prisma.TransactionClient, { documentId, versionNumber }: Claim) {
   const previous = await tx.documentVersion.findFirst({
-    where: { documentId, status: 'extracted', versionNumber: { lt: versionNumber } },
-    orderBy: { versionNumber: 'desc' },
-    select: { values: { include: { reviews: { orderBy: { id: 'desc' }, take: 1 } } } },
+    where: { documentId, status: VersionStatus.Extracted, versionNumber: { lt: versionNumber } },
+    orderBy: { versionNumber: Prisma.SortOrder.desc },
+    select: { values: { include: { reviews: { orderBy: { id: Prisma.SortOrder.desc }, take: 1 } } } },
   });
   return (previous?.values ?? []).map(({ reviews, ...value }) => ({ ...value, review: reviews[0] }));
 }
@@ -152,7 +152,7 @@ export function commitExtraction(
     await lockDocument(tx, claim.documentId);
     const { count } = await tx.documentVersion.updateMany({
       where: stillOurs(claim),
-      data: { status: 'extracted', parsedText, error: null },
+      data: { status: VersionStatus.Extracted, parsedText, error: null },
     });
     if (count === 0) return false;
     const planned = planCarryOver(fields, rows, await previousValues(tx, claim), parsedText);
@@ -169,7 +169,7 @@ export function commitExtraction(
 export async function failExtraction(db: PrismaClient, claim: Claim, error: string) {
   const { count } = await db.documentVersion.updateMany({
     where: stillOurs(claim),
-    data: { status: 'failed', error },
+    data: { status: VersionStatus.Failed, error },
   });
   return count === 1;
 }
@@ -178,17 +178,17 @@ export async function failExtraction(db: PrismaClient, claim: Claim, error: stri
 export async function recoverStale(db: PrismaClient, staleAfterMs = DEFAULT_STALE_AFTER_MS) {
   const now = new Date();
   const stale = await db.documentVersion.findMany({
-    where: { status: 'extracting', claimedAt: { lt: new Date(now.getTime() - staleAfterMs) } },
+    where: { status: VersionStatus.Extracting, claimedAt: { lt: new Date(now.getTime() - staleAfterMs) } },
     select: { id: true, attempts: true, maxAttempts: true },
   });
   const error = 'worker stopped before finishing';
-  const recovered: { id: string; status: 'queued' | 'failed' }[] = [];
+  const recovered: { id: string; status: VersionStatus }[] = [];
   for (const { id, attempts, maxAttempts } of stale) {
-    const status = attempts >= maxAttempts ? 'failed' : 'queued';
+    const status = attempts >= maxAttempts ? VersionStatus.Failed : VersionStatus.Queued;
     const changed = await db.$transaction(async (tx) => {
       const { count } = await tx.documentVersion.updateMany({
-        where: { id, status: 'extracting', attempts },
-        data: { status, error: status === 'failed' ? `${error} (${attempts} attempts)` : null },
+        where: { id, status: VersionStatus.Extracting, attempts },
+        data: { status, error: status === VersionStatus.Failed ? `${error} (${attempts} attempts)` : null },
       });
       if (count === 0) return false;
       await tx.extractionAttempt.updateMany({
@@ -204,9 +204,9 @@ export async function recoverStale(db: PrismaClient, staleAfterMs = DEFAULT_STAL
 
 export async function queuedVersionIds(db: PrismaClient) {
   const queued = await db.documentVersion.findMany({
-    where: { status: 'queued' },
+    where: { status: VersionStatus.Queued },
     select: { id: true },
-    orderBy: { createdAt: 'asc' },
+    orderBy: { createdAt: Prisma.SortOrder.asc },
   });
   return queued.map(({ id }) => id);
 }

@@ -7,6 +7,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  HttpStatus,
   Param,
   ParseIntPipe,
   Post,
@@ -20,8 +21,10 @@ import { ExtractionQueue } from './extraction-queue.js';
 
 type Upload = { buffer: Buffer; originalname: string };
 
+const MAX_PDF_BYTES = 10_485_760; // 10 MB
+
 // Anything within the size limit is accepted: a file that is not a readable PDF ends up `failed`.
-const PdfUpload = () => UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }));
+const PdfUpload = () => UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_PDF_BYTES, files: 1 } }));
 
 function required(file: Upload | undefined) {
   if (!file) throw new BadRequestException('a multipart "file" field is required');
@@ -54,7 +57,7 @@ export class DocumentsController {
   }
 
   @Post(':id/retry')
-  @HttpCode(200)
+  @HttpCode(HttpStatus.OK)
   async retry(@Param('id') id: string) {
     const version = await retryDocument(this.db, id);
     this.queue.enqueue(version.id);

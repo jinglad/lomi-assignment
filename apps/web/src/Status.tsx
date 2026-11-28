@@ -2,10 +2,12 @@ import { VersionStatus, type VersionInfo } from '@lomi/shared';
 import { useEffect, useState } from 'react';
 import { elapsed } from './view-model';
 
+const TICK_MS = 1000;
+
 function useNow() {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
     return () => clearInterval(timer);
   }, []);
   return now;

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const EXTRACTION_QUEUE = 'extraction';
+export const EXTRACTION_JOB = 'extract';
 
 /**
  * jobId = versionId makes re-adding a version that is already queued a no-op.
@@ -26,10 +27,19 @@ export const manifestSchema = z.array(
 );
 export type Manifest = z.infer<typeof manifestSchema>;
 
+/** The value types used in fixtures/expected-fields.json. */
+export const FieldType = {
+  Text: 'string',
+  Date: 'date',
+  Money: 'money',
+  Number: 'number',
+  Percent: 'percent',
+} as const;
+
 /** Shape of fixtures/expected-fields.json. */
 export const expectedFieldsSchema = z.record(
   documentType,
-  z.array(z.object({ field: z.string(), type: z.enum(['string', 'date', 'money', 'number', 'percent']) })),
+  z.array(z.object({ field: z.string(), type: z.enum(FieldType) })),
 );
 export type ExpectedFields = z.infer<typeof expectedFieldsSchema>;
 export type ExpectedField = ExpectedFields[DocumentType][number];
@@ -61,13 +71,28 @@ export type ReviewAction = (typeof ReviewAction)[keyof typeof ReviewAction];
 /** What a reviewer asks for in a request. */
 export const ReviewRequestAction = { Approve: 'approve', Correct: 'correct' } as const;
 
+/** Longest corrected value or note. */
+export const MAX_REVIEW_TEXT = 2000;
+
+/** Why the model stopped; only `EndTurn` is a complete answer. */
+export const StopReason = { Refusal: 'refusal', MaxTokens: 'max_tokens', EndTurn: 'end_turn' } as const;
+
+/** What the worker did with a job. */
+export const ExtractionOutcome = {
+  Skipped: 'skipped',
+  Extracted: 'extracted',
+  Failed: 'failed',
+  Discarded: 'discarded',
+} as const;
+export type ExtractionOutcome = (typeof ExtractionOutcome)[keyof typeof ExtractionOutcome];
+
 /** Body of POST /values/:id/review. */
 export const reviewRequest = z.discriminatedUnion('action', [
-  z.object({ action: z.literal(ReviewRequestAction.Approve), note: z.string().max(2000).optional() }),
+  z.object({ action: z.literal(ReviewRequestAction.Approve), note: z.string().max(MAX_REVIEW_TEXT).optional() }),
   z.object({
     action: z.literal(ReviewRequestAction.Correct),
-    value: z.string().trim().min(1).max(2000),
-    note: z.string().max(2000).optional(),
+    value: z.string().trim().min(1).max(MAX_REVIEW_TEXT),
+    note: z.string().max(MAX_REVIEW_TEXT).optional(),
   }),
 ]);
 export type ReviewRequest = z.infer<typeof reviewRequest>;

@@ -3,10 +3,13 @@ import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@ne
 import { ExtractionQueue } from './extraction-queue.js';
 
 const EVERY_MS = 30_000;
+const MIN_STALE_AFTER_MS = 1000;
 
 function staleWindow() {
   const ms = Number(process.env.STALE_AFTER_MS || DEFAULT_STALE_AFTER_MS);
-  if (!(ms >= 1000)) throw new Error('STALE_AFTER_MS must be a number of milliseconds, at least 1000');
+  if (!(ms >= MIN_STALE_AFTER_MS)) {
+    throw new Error(`STALE_AFTER_MS must be a number of milliseconds, at least ${MIN_STALE_AFTER_MS}`);
+  }
   return ms;
 }
 

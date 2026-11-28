@@ -1,6 +1,6 @@
 import { ReviewState, VersionStatus, type DocumentView } from '@lomi/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from './api';
+import { api, queryKeys } from './api';
 import { POLL_MS } from './DocumentList';
 import { FieldRow } from './FieldRow';
 import { Status } from './Status';
@@ -8,7 +8,7 @@ import { fieldLabel, isInProgress, pendingFirst } from './view-model';
 
 export function DocumentDetail({ id, version }: { id: string; version?: number }) {
   const query = useQuery({
-    queryKey: ['documents', id, version ?? 'latest'],
+    queryKey: queryKeys.document(id, version),
     queryFn: () => api.get(id, version),
     refetchInterval: ({ state }) =>
       state.data?.versions.some((each) => isInProgress(each.status)) ? POLL_MS : false,
@@ -114,7 +114,7 @@ function Failed({ id, error, canRetry }: { id: string; error: string | null; can
   const queryClient = useQueryClient();
   const retry = useMutation({
     mutationFn: () => api.retry(id),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['documents'] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.documents }),
   });
   return (
     <div className="notice failed" role="alert">

@@ -7,7 +7,7 @@ import {
   saveParsedText,
   type PrismaClient,
 } from '@lomi/db';
-import type { ExpectedFields } from '@lomi/shared';
+import { ExtractionOutcome, type ExpectedFields } from '@lomi/shared';
 import type { Llm } from './llm.js';
 import { parsePdf } from './parse.js';
 
@@ -39,9 +39,9 @@ export async function processVersion(
   parse = parsePdf,
 ) {
   const claim = await claimVersion(db, versionId);
-  if (!claim) return 'skipped' as const;
+  if (!claim) return ExtractionOutcome.Skipped;
 
-  let outcome: 'extracted' | 'failed' | 'discarded' = 'discarded';
+  let outcome: ExtractionOutcome = ExtractionOutcome.Discarded;
   let error: string | null = null;
   const deadline = AbortSignal.timeout(DEADLINE_MS);
   try {
@@ -57,13 +57,13 @@ export async function processVersion(
       // Stored before it is judged, so a refusal or a bad reply can be read afterwards.
       await recordAttempt(db, claim, { rawResponse: JSON.stringify(reply) });
       const rows = await step(() => toValueRows(fields, parseExtractionReply(reply, fields), parsedText));
-      if (await commitExtraction(db, claim, { parsedText, fields, rows })) outcome = 'extracted';
+      if (await commitExtraction(db, claim, { parsedText, fields, rows })) outcome = ExtractionOutcome.Extracted;
     }
-    if (outcome === 'discarded') error = DISCARDED;
+    if (outcome === ExtractionOutcome.Discarded) error = DISCARDED;
   } catch (cause) {
     if (!(cause instanceof ExtractionError)) throw cause;
     error = deadline.aborted ? 'the model call timed out after 90s' : cause.message;
-    outcome = (await failExtraction(db, claim, error)) ? 'failed' : 'discarded';
+    outcome = (await failExtraction(db, claim, error)) ? ExtractionOutcome.Failed : ExtractionOutcome.Discarded;
   }
   await recordAttempt(db, claim, { error, finishedAt: new Date() });
   return outcome;

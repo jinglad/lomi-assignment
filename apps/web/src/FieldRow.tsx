@@ -1,4 +1,5 @@
 import {
+  MAX_REVIEW_TEXT,
   ReviewAction,
   ReviewRequestAction,
   ReviewState,
@@ -8,7 +9,7 @@ import {
 } from '@lomi/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { api } from './api';
+import { api, queryKeys } from './api';
 import { describeReview, fieldLabel } from './view-model';
 
 const BADGES: Record<ReviewState, string> = {
@@ -44,7 +45,7 @@ export function FieldRow({ field, version, canReview }: { field: ValueView; vers
   const review = useMutation({
     mutationFn: (request: ReviewRequest) => api.review(field.id, request),
     onSuccess: () => setCorrecting(false),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['documents'] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.documents }),
   });
   const { reviewState, previous } = field;
   const name = fieldLabel(field.field);
@@ -119,7 +120,7 @@ export function FieldRow({ field, version, canReview }: { field: ValueView; vers
           </label>
           <label>
             Note (optional)
-            <input name="note" maxLength={2000} />
+            <input name="note" maxLength={MAX_REVIEW_TEXT} />
           </label>
           <div className="actions">
             <button className="primary" disabled={review.isPending}>
