@@ -1,5 +1,5 @@
 import { FieldType, type ExpectedField, type ReviewAction } from '@lomi/shared';
-import { normalizeWhitespace, quoteAppears } from './evidence.js';
+import { isWholeLines, normalizeWhitespace, quoteAppears } from './evidence.js';
 import type { ValueRow } from './rows.js';
 
 const DATE_PART_DIGITS = 2;
@@ -41,12 +41,14 @@ export function normalizeValue(type: ExpectedField['type'], value: string): stri
  * A review is carried when the new reading equals what was extracted before (never the correction)
  * AND the quote that was reviewed is still in the new text. Comparing the old quote with the new
  * text, not with the new quote, keeps this independent of how the model quotes each time.
+ * A quote that was whole lines must still be whole lines: words added to a line change what it says.
  */
 export function planCarryOver(
   fields: readonly ExpectedField[],
   rows: ValueRow[],
   previous: PreviousValue[],
   parsedText: string,
+  previousText: string,
 ): PlannedValue[] {
   return rows.map((row) => {
     const before = previous.find((candidate) => candidate.field === row.field);
@@ -55,7 +57,8 @@ export function planCarryOver(
 
     if (!before?.review || row.value === null || before.value === null || before.evidence === null) return fresh;
     if (normalizeValue(type, row.value) !== normalizeValue(type, before.value)) return fresh;
-    if (!quoteAppears(parsedText, before.evidence)) return fresh;
+    const stillThere = isWholeLines(previousText, before.evidence) ? isWholeLines : quoteAppears;
+    if (!stillThere(parsedText, before.evidence)) return fresh;
 
     const { id, action, correctedValue, note } = before.review;
     return {

@@ -70,7 +70,7 @@ Deployment, auth, highlighting the quote inside the full document, S3-style stor
 - Corrections are append-only `Review` rows; effective value = `corrected ?? extracted`.
 - Carry-over is computed inside the commit, against the latest earlier `extracted` version (not necessarily N-1). A field is carried when both hold:
   - the new value equals the previous **extracted** value (never the correction), normalized by type (money, date, percent, number; strings ignore case);
-  - the previous quote appears in the new parsed text (whitespace-normalized).
+  - the previous quote appears in the new parsed text (whitespace-normalized). If it was one or more whole lines of the previous text, it must still be whole lines.
 - A carried row keeps the previous quote, and the previous latest review is copied with `carriedFromReviewId`.
 - Each value links to the previous one with `previousValueId`.
 - Unreviewed values stay pending; gaps never carry over (deliberate).

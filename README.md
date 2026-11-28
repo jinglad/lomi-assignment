@@ -132,7 +132,7 @@ The **reconciler** (in the API, on boot and every 30s) makes Redis match Postgre
 
 - **A new version supersedes one still queued or extracting.** The older file is out of date, so rejecting the upload or finishing the old run first would only add waiting. The old version is marked `superseded` and any result is discarded.
 - **Corrections are annotations, not replacements,** so the history stays and carry-over can compare with what was really extracted.
-- **Polling, not SSE.** Statuses change only while something is queued or extracting; polling every 2s then needs no open connection and no channel from worker to API.
+- **Polling, not SSE.** A status changes by itself only while something is queued or extracting, so the page polls every 2s then, with no open connection and no channel from worker to API. An idle page shows other people's uploads and retries only after a reload or a return to the tab.
 - **`claude-haiku-5-5`.** One-page documents with five or six fields, each checked by a person. It has not been compared with a larger model.
 - **Unknown document types are rejected at upload,** since there is no field list for them.
 
@@ -142,6 +142,7 @@ A field keeps its review when the new reading equals the previously *extracted* 
 
 - **Both, because either alone can pass a real change:** the words around a number can change, and an old line can survive beside a new amendment.
 - **The old quote is compared with the new text,** so it does not matter how the model quotes each time.
+- **Whole lines stay whole.** If the reviewed quote was one or more complete lines, it must still be, so `Total Due: $5,230.29` does not carry to `Total Due: $5,230.29 CAD`. The cost: a paragraph that re-wraps can send an unchanged sentence back.
 - **The extracted value, not the correction,** or every corrected field would come back each time.
 - **Long quotes are deliberate.** The model is asked for the whole line or sentence that states a value, so some quotes are whole clauses, and two fields can share one. Any edit inside a reviewed quote sends the field back to review, even if its value did not change. Too strict costs an extra review now and then; too loose lets a changed value slip through as approved.
 - **Gaps never carry over.** A gap has no quote, so nothing shows that the relevant text is unchanged. A value typed into a gap has to be entered again; the old one is shown beside it.
@@ -149,6 +150,7 @@ A field keeps its review when the new reading equals the previously *extracted* 
 ## Known issues
 
 - A real quote attached to a wrong value passes the evidence check. The reviewer is the check for that.
+- A quote taken from inside a line (a sentence in a paragraph, say) is matched wherever it appears, so words added next to it do not send the field back. On the samples, 4 of 15 quotes were like this.
 - An extraction interrupted by a crash or restart keeps showing `extracting` until it is recovered: with the defaults, up to about 2.5 minutes.
 - With Redis down, the worker's graceful shutdown hangs. Docker kills it after its 10s grace period, and the reconciler recovers any extraction that was in flight.
 

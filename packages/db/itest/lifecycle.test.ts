@@ -183,5 +183,21 @@ describe('carry-over at commit', () => {
     // The old version and its review are untouched.
     expect(await db.review.count({ where: { valueId: reviewed.id } })).toBe(1);
   });
+
+  it('sends a field back when words are added to the line that was quoted', async () => {
+    const { documentId, version } = await newDocument();
+    await commitExtraction(db, (await claimVersion(db, version.id))!, extraction());
+    const reviewed = await db.extractedValue.findFirstOrThrow({ where: { field: 'invoice_number' } });
+    await reviewValue(db, reviewed.id, { action: 'approved' });
+
+    const next = await addVersion(db, documentId, pdf);
+    await commitExtraction(db, (await claimVersion(db, next.id))!, extraction(rows, 'Invoice Number: INV-1 (void)'));
+
+    const value = await db.extractedValue.findFirstOrThrow({
+      where: { versionId: next.id, field: 'invoice_number' },
+      include: { reviews: true },
+    });
+    expect(value.reviews).toEqual([]);
+  });
 });
 

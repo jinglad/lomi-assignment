@@ -128,14 +128,17 @@ export async function saveParsedText(db: PrismaClient, claim: Claim, parsedText:
   return count === 1;
 }
 
-/** The fields of the latest *extracted* version before this one, which need not be N-1. */
-async function previousValues(tx: Prisma.TransactionClient, { documentId, versionNumber }: Claim) {
+/** Text and fields of the latest *extracted* version before this one, which need not be N-1. */
+async function previousReading(tx: Prisma.TransactionClient, { documentId, versionNumber }: Claim) {
   const previous = await tx.documentVersion.findFirst({
     where: { documentId, status: VersionStatus.Extracted, versionNumber: { lt: versionNumber } },
     orderBy: { versionNumber: Prisma.SortOrder.desc },
-    select: { values: { include: { reviews: { orderBy: { id: Prisma.SortOrder.desc }, take: 1 } } } },
+    select: { parsedText: true, values: { include: { reviews: { orderBy: { id: Prisma.SortOrder.desc }, take: 1 } } } },
   });
-  return (previous?.values ?? []).map(({ reviews, ...value }) => ({ ...value, review: reviews[0] }));
+  return {
+    text: previous?.parsedText ?? '',
+    values: (previous?.values ?? []).map(({ reviews, ...value }) => ({ ...value, review: reviews[0] })),
+  };
 }
 
 /**
@@ -155,7 +158,8 @@ export function commitExtraction(
       data: { status: VersionStatus.Extracted, parsedText, error: null },
     });
     if (count === 0) return false;
-    const planned = planCarryOver(fields, rows, await previousValues(tx, claim), parsedText);
+    const previous = await previousReading(tx, claim);
+    const planned = planCarryOver(fields, rows, previous.values, parsedText, previous.text);
     for (const { carried, ...value } of planned) {
       await tx.extractedValue.create({
         data: { ...value, versionId: claim.versionId, reviews: carried ? { create: carried } : undefined },

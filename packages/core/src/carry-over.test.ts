@@ -12,8 +12,8 @@ const row = (value: string | null, evidence: string | null = 'Total Due: $10.00'
 });
 const review = { id: 7, action: 'approved' as const, correctedValue: null, note: 'checked' };
 const before: PreviousValue = { id: 'v1', field: 'total', value: '10.00', evidence: 'Total Due: $10.00', review };
-const plan = (current: ReturnType<typeof row>, previous: PreviousValue = before, newText = text) =>
-  planCarryOver(fields, [current], [previous], newText)[0];
+const plan = (current: ReturnType<typeof row>, previous: PreviousValue = before, newText = text, oldText = text) =>
+  planCarryOver(fields, [current], [previous], newText, oldText)[0];
 
 describe('normalizeValue', () => {
   it.each([
@@ -58,6 +58,25 @@ describe('planCarryOver', () => {
     expect(plan(row('10.00', 'Balance: 10.00'), before, 'Balance: 10.00').carried).toBeNull();
   });
 
+  it.each(['Total Due: $10.00 CAD', 'Estimated Total Due: $10.00', 'Total Due: $10.00 (disputed, do not pay)'])(
+    'does not carry a quoted line that now reads "%s"',
+    (line) => {
+      expect(plan(row('10.00', line), before, `${line}\nThank you`).carried).toBeNull();
+    },
+  );
+
+  it('carries a quoted line that is now wrapped over two lines', () => {
+    expect(plan(row('10.00'), before, 'Thank you\nTotal Due:\n$10.00').carried).not.toBeNull();
+  });
+
+  it('carries a quote from inside a line wherever the line breaks move it', () => {
+    const inside = { ...before, evidence: 'the total is $10.00' };
+    const oldText = 'Please note that the total is $10.00 and is due now.';
+    const newText = 'Please note that\nthe total is $10.00 and is\ndue now.';
+
+    expect(plan(row('10.00'), inside, newText, oldText).carried).not.toBeNull();
+  });
+
   it('compares with what was extracted before, never with the correction', () => {
     const corrected = { ...before, review: { ...review, action: 'corrected' as const, correctedValue: '11.00' } };
 
@@ -75,6 +94,6 @@ describe('planCarryOver', () => {
   });
 
   it('has nothing to link on a first version', () => {
-    expect(planCarryOver(fields, [row('10.00')], [], text)[0]).toMatchObject({ previousValueId: null, carried: null });
+    expect(planCarryOver(fields, [row('10.00')], [], text, '')[0]).toMatchObject({ previousValueId: null, carried: null });
   });
 });

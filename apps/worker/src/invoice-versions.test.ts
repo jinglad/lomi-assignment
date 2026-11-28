@@ -9,10 +9,13 @@ import { answering, INVOICE_V1, INVOICE_V2, type Answers } from './testing.js';
 const fixture = (path: string) => readFileSync(new URL(`../../../fixtures/${path}`, import.meta.url));
 const fields = expectedFieldsSchema.parse(JSON.parse(fixture('expected-fields.json').toString())).invoice;
 
+const read = (file: string) => parsePdf(new Uint8Array(fixture(`documents/${file}`)));
+
+/** `previous` is only ever version 1 here, so its text is what comes before. */
 async function extract(file: string, answers: Answers, previous: PreviousValue[] = []) {
-  const text = await parsePdf(new Uint8Array(fixture(`documents/${file}`)));
+  const text = await read(file);
   const rows = toValueRows(fields, parseExtractionReply(answering(answers), fields), text);
-  return planCarryOver(fields, rows, previous, text);
+  return planCarryOver(fields, rows, previous, text, await read('invoice-001.pdf'));
 }
 
 /** v1 as extracted, with every value approved by a reviewer. */
